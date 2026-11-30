@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { AnalyticsSummaryCard } from '@/features/arena/AnalyticsSummaryCard';
 import {
   ArrowLeft, ArrowRight, CheckCircle, XCircle,
   TrendingUp, Download, RotateCcw, BarChart2, Plus
@@ -15,7 +16,7 @@ import type { Agent, Scenario, SimulationState } from '@/engine/types';
 
 export function OutcomeScreen() {
   const { setScreen, go } = useUIStore();
-  const { engineState, transcript } = useSessionStore();
+  const { engineState, transcript, backendAnalytics } = useSessionStore();
   const { draft, buildEngineConfig } = useConfigStore();
 
   const scenario = engineState ? getScenario(engineState.scenario) : null;
@@ -211,6 +212,11 @@ export function OutcomeScreen() {
           </Card>
         </div>
       </div>
+      {backendAnalytics && (
+          <div style={{ marginTop: 14 }}>
+            <AnalyticsSummaryCard analytics={backendAnalytics} />
+          </div>
+        )}
     </section>
   );
 }

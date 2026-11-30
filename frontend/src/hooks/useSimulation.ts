@@ -46,44 +46,45 @@ export function useSimulation() {
   const [isInitialized, setIsInitialized] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-const ui = useUIStore(
-  useShallow((s) => ({
-    mindReveal: s.mindReveal,
-    arenaPaused: s.arenaPaused,
-    arenaPlaying: s.arenaPlaying,
-    simulationSpeed: s.simulationSpeed,
-    setArenaPlaying: s.setArenaPlaying,
-    setArenaPaused: s.setArenaPaused,
-    showToast: s.showToast,
-    setScreen: s.setScreen,
-  }))
-);
+  const ui = useUIStore(
+    useShallow((s) => ({
+      mindReveal: s.mindReveal,
+      arenaPaused: s.arenaPaused,
+      arenaPlaying: s.arenaPlaying,
+      simulationSpeed: s.simulationSpeed,
+      setArenaPlaying: s.setArenaPlaying,
+      setArenaPaused: s.setArenaPaused,
+      showToast: s.showToast,
+      setScreen: s.setScreen,
+    }))
+  );
 
   const config = useConfigStore((s) => s.draft);
   const buildEngineConfig = useConfigStore((s) => s.buildEngineConfig);
 
- const session = useSessionStore(
-  useShallow((s) => ({
-    setEngineState: s.setEngineState,
-    setTranscript: s.setTranscript,
-    appendTranscript: s.appendTranscript,
-    setTableOffer: s.setTableOffer,
-    setConcessionLines: s.setConcessionLines,
-    setStanceBars: s.setStanceBars,
-    setZopaOverlap: s.setZopaOverlap,
-    setDeadlockRisk: s.setDeadlockRisk,
-    setDeadlockStalled: s.setDeadlockStalled,
-    setAgreementLikelihood: s.setAgreementLikelihood,
-    updateAgentState: s.updateAgentState,
-    setInnerVoiceText: s.setInnerVoiceText,
-    setCurrentSpeaker: s.setCurrentSpeaker,
-    replayPlaying: s.replayPlaying,
-    setReplayTurn: s.setReplayTurn,
-    setReplayPlaying: s.setReplayPlaying,
-    setReplayPerspective: s.setReplayPerspective,
-    reset: s.reset,
-  }))
-);
+  const session = useSessionStore(
+    useShallow((s) => ({
+      setEngineState: s.setEngineState,
+      setBackendAnalytics: s.setBackendAnalytics,
+      setTranscript: s.setTranscript,
+      appendTranscript: s.appendTranscript,
+      setTableOffer: s.setTableOffer,
+      setConcessionLines: s.setConcessionLines,
+      setStanceBars: s.setStanceBars,
+      setZopaOverlap: s.setZopaOverlap,
+      setDeadlockRisk: s.setDeadlockRisk,
+      setDeadlockStalled: s.setDeadlockStalled,
+      setAgreementLikelihood: s.setAgreementLikelihood,
+      updateAgentState: s.updateAgentState,
+      setInnerVoiceText: s.setInnerVoiceText,
+      setCurrentSpeaker: s.setCurrentSpeaker,
+      replayPlaying: s.replayPlaying,
+      setReplayTurn: s.setReplayTurn,
+      setReplayPlaying: s.setReplayPlaying,
+      setReplayPerspective: s.setReplayPerspective,
+      reset: s.reset,
+    }))
+  );
 
   // Initialize simulation
   const initialize = useCallback(
@@ -357,68 +358,69 @@ const ui = useUIStore(
   );
 
   // Main simulation loop - runs backend negotiation and plays back transcript
-const runLoop = useCallback(async (force = false) => {
-  const sim = simRef.current;
-  const state = sim?.getState();
+  const runLoop = useCallback(async (force = false) => {
+    const sim = simRef.current;
+    const state = sim?.getState();
 
-  if (!state || (state.status !== "running" && !force) || isLoopingRef.current) return;
-  if (!force && !useUIStore.getState().arenaPlaying && !session.replayPlaying) return;
+    if (!state || (state.status !== "running" && !force) || isLoopingRef.current) return;
+    if (!force && !useUIStore.getState().arenaPlaying && !session.replayPlaying) return;
 
-  isLoopingRef.current = true;
+    isLoopingRef.current = true;
 
-  try {
-    const draft = useConfigStore.getState().draft;
+    try {
+      const draft = useConfigStore.getState().draft;
 
-    // Build backend config from engine config
-    const engineConfig = useConfigStore.getState().buildEngineConfig(draft);
-    if (!engineConfig) {
-      throw new Error("Invalid configuration");
-    }
+      // Build backend config from engine config
+      const engineConfig = useConfigStore.getState().buildEngineConfig(draft);
+      if (!engineConfig) {
+        throw new Error("Invalid configuration");
+      }
 
-    // Map UI scenario ID to backend canonical ID
-    let backendScenario: 'vendor' | 'job' | 'budget';
-    if (engineConfig.scenario === 'vendor' || engineConfig.scenario === 'job' || engineConfig.scenario === 'budget') {
-      backendScenario = engineConfig.scenario;
-    } else {
-      backendScenario = mapUIScenarioToBackend(
-        engineConfig.scenario as 'vendor_pricing' | 'job_offer' | 'project_budget'
+      // Map UI scenario ID to backend canonical ID
+      let backendScenario: 'vendor' | 'job' | 'budget';
+      if (engineConfig.scenario === 'vendor' || engineConfig.scenario === 'job' || engineConfig.scenario === 'budget') {
+        backendScenario = engineConfig.scenario;
+      } else {
+        backendScenario = mapUIScenarioToBackend(
+          engineConfig.scenario as 'vendor_pricing' | 'job_offer' | 'project_budget'
+        );
+      }
+
+      const backendConfig = buildBackendScenarioConfig({
+        ...engineConfig,
+        scenario: backendScenario,
+      });
+
+      ui.setArenaPlaying(true);
+      ui.setArenaPaused(false);
+
+      // Run full negotiation on backend
+      const backendResult = await runBackendScenarioNegotiation(
+        backendScenario,
+        backendConfig
       );
+
+      // Play back the transcript progressively
+      const update = adaptBackendResult(backendResult, state, engineConfig.agents);
+      session.setBackendAnalytics(update.analytics ?? null);
+      // Base state carries the UI scenario id; getScenario needs the canonical id
+      update.state.scenario = backendScenario;
+      await playBackendTranscript(
+        update,
+        engineConfig.agents,
+        session,
+        ui
+      );
+
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Backend negotiation failed";
+      ui.showToast(msg);
+      console.error(err);
+    } finally {
+      isLoopingRef.current = false;
+      useUIStore.getState().setArenaPlaying(false);
     }
-
-    const backendConfig = buildBackendScenarioConfig({
-      ...engineConfig,
-      scenario: backendScenario,
-    });
-
-    ui.setArenaPlaying(true);
-    ui.setArenaPaused(false);
-
-    // Run full negotiation on backend
-    const backendResult = await runBackendScenarioNegotiation(
-      backendScenario,
-      backendConfig
-    );
-
-    // Play back the transcript progressively
-    const update = adaptBackendResult(backendResult, state, engineConfig.agents);
-    // Base state carries the UI scenario id; getScenario needs the canonical id
-    update.state.scenario = backendScenario;
-    await playBackendTranscript(
-      update,
-      engineConfig.agents,
-      session,
-      ui
-    );
-
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Backend negotiation failed";
-    ui.showToast(msg);
-    console.error(err);
-  } finally {
-    isLoopingRef.current = false;
-    useUIStore.getState().setArenaPlaying(false);
-  }
-}, [session, ui, isInitialized]);
+  }, [session, ui, isInitialized]);
 
   // Toggle play/pause
   const togglePlay = useCallback(
