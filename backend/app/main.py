@@ -25,8 +25,8 @@ app.add_middleware(
 register_exception_handlers(app)
 
 # Include routers
-app.include_router(health.router)
-app.include_router(negotiation.router)
+app.include_router(health.router, prefix="/api/v1")
+app.include_router(negotiation.router, prefix="/api/v1")
 
 
 @app.get("/", include_in_schema=False)

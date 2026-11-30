@@ -109,6 +109,9 @@ def pareto_efficiency(
     fields = [_term_field(issue) for issue in issues]
     base_data = agreement.model_dump()
 
+    # Check if budget scenario (has eng/mkt/ops sum constraint)
+    is_budget = any(issue.id in ("eng", "mkt", "ops") for issue in issues)
+
     best_joint = agreement_joint
     dominating_joint = agreement_joint
     is_optimal = True
@@ -117,6 +120,19 @@ def pareto_efficiency(
         candidate_data = {**base_data}
         for field, val in zip(fields, combo):
             candidate_data[field] = int(val) if float(val).is_integer() else val
+
+        # For budget scenario, enforce sum constraint by deriving the third value
+        if is_budget:
+            eng_val = candidate_data.get("eng", 0)
+            mkt_val = candidate_data.get("mkt", 0)
+            ops_val = candidate_data.get("ops", 0)
+            # We iterate over eng and mkt, derive ops = 50 - eng - mkt
+            # But grid is 3D, so we need to check if derived ops is valid
+            derived_ops = 50 - eng_val - mkt_val
+            if derived_ops < 5 or derived_ops > 28 or abs(derived_ops - round(derived_ops)) > 1e-8:
+                continue  # Invalid combination, skip
+            candidate_data["ops"] = derived_ops
+
         candidate = Terms.model_validate(candidate_data)
 
         cand_utils = [utility(agent, candidate, issues) for agent in agents]

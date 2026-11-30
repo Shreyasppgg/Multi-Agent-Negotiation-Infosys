@@ -211,6 +211,15 @@ class LLMAgent:
             )
         issues_description = "\n".join(issues_desc_parts)
 
+        # Add sum constraint info for budget scenario
+        constraint_info = ""
+        if context.scenario == "budget":
+            constraint_info = (
+                "\n\nIMPORTANT CONSTRAINT: Budget allocations must sum to exactly 50.\n"
+                "Your proposed terms MUST satisfy: eng + mkt + ops = 50\n"
+                "The 'timeline' field is independent and does not count toward the 50 total."
+            )
+
         # Current offer
         current_offer_str = _format_terms(context.current_offer, issues) if context.current_offer else "None (opening)"
 
@@ -247,7 +256,7 @@ class LLMAgent:
         user_prompt = f"""Current situation:
 - Round: {context.round_number} of {context.max_rounds}
 - Offer on table: {current_offer_str}
-- Your last offer: {previous_offer_str}
+- Your last offer: {previous_offer_str}{constraint_info}
 
 Recent history:
 {history_summary}
@@ -256,7 +265,7 @@ Make your decision now. Return ONLY the JSON object."""
 
         return system_prompt, user_prompt
 
-    def _parse_response(self, response: str) -> LLMAgentDecision:
+    def _parse_response(self, response: str, context: NegotiationContext) -> LLMAgentDecision:
         """Parse JSON response into LLMAgentDecision."""
         data = _parse_json_response(response)
 
@@ -265,9 +274,17 @@ Make your decision now. Return ONLY the JSON object."""
         for c in data.get("concessions", []):
             concessions.append(Concession(**c))
 
-        # Handle proposed_terms
+        # Handle proposed_terms - validate before creating Terms to catch budget sum constraint
         proposed_terms = None
         if data.get("proposed_terms") is not None:
+            # Pre-validate budget sum constraint for budget scenario
+            if context.scenario == "budget":
+                terms_data = data["proposed_terms"]
+                eng = terms_data.get("eng", 0)
+                mkt = terms_data.get("mkt", 0)
+                ops = terms_data.get("ops", 0)
+                if abs(eng + mkt + ops - 50) > 1e-8:
+                    raise ValueError(f"Budget sum constraint violated: eng + mkt + ops = {eng + mkt + ops}, must equal 50")
             proposed_terms = Terms(**data["proposed_terms"])
 
         return LLMAgentDecision(
@@ -325,7 +342,7 @@ Make your decision now. Return ONLY the JSON object."""
         for attempt in range(self.max_retries):
             try:
                 raw = self.provider.complete(system_prompt, user_prompt)
-                decision = self._parse_response(raw)
+                decision = self._parse_response(raw, context)
 
                 errors = self._validate_terms(decision, context)
                 if not errors:
