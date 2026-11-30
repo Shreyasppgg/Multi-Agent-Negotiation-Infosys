@@ -5,6 +5,7 @@ import type {
   SimulationState,
   TranscriptEntry,
 } from '@/engine/types';
+import type { BackendAnalytics } from '@/features/arena/backend-simulation-api';
 import { formatTurnReason } from '@/lib/backendResultPresentation';
 
 export type BackendDecision = 'open' | 'counter' | 'accept' | 'reject' | 'message' | 'walk';
@@ -147,6 +148,7 @@ interface BackendRunResponse {
     skill: 'novice' | 'skilled' | 'expert';
   }>;
   transcript: BackendTranscriptEntry[];
+  analytics?: BackendAnalytics | null;
 }
 
 export interface BackendScenarioConfig {
@@ -275,6 +277,7 @@ export interface BackendArenaUpdate {
   state: SimulationState;
   transcript: TranscriptEntry[];
   tableOffer: Offer | null;
+  analytics?: BackendAnalytics | null;
 }
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
@@ -401,8 +404,8 @@ function toEngineIssueValues(
     BackendTerms,
     'salary' | 'bonus' | 'start' | 'remote' | 'eng' | 'mkt' | 'ops' | 'timeline'
   >> = scenario === 'job'
-    ? ['salary', 'bonus', 'start', 'remote']
-    : ['eng', 'mkt', 'ops', 'timeline'];
+      ? ['salary', 'bonus', 'start', 'remote']
+      : ['eng', 'mkt', 'ops', 'timeline'];
   const values: Record<string, number> = {};
   for (const field of fields) {
     const value = terms[field];
@@ -537,13 +540,13 @@ function findSpeakerAgent(
   const backendRole = backendRoleForSpeaker(speaker);
   return backendRole
     ? participants.find((agent) =>
-        [agent.id, agent.name, agent.title].some((value) => {
-          const role = normalizeRole(value);
-          return backendRole === 'vendor'
-            ? role.includes('vendor') || role.includes('supplier')
-            : role.includes('buyer') || role.includes('purchas') || role.includes('procurement');
-        }),
-      )
+      [agent.id, agent.name, agent.title].some((value) => {
+        const role = normalizeRole(value);
+        return backendRole === 'vendor'
+          ? role.includes('vendor') || role.includes('supplier')
+          : role.includes('buyer') || role.includes('purchas') || role.includes('procurement');
+      }),
+    )
     : undefined;
 }
 
@@ -594,11 +597,11 @@ export function adaptBackendResult(
   const offers: Offer[] = transcript.flatMap((entry) =>
     entry.x
       ? [{
-          by: entry.by,
-          x: entry.x,
-          round: entry.round,
-          turn: entry.turn,
-        }]
+        by: entry.by,
+        x: entry.x,
+        round: entry.round,
+        turn: entry.turn,
+      }]
       : [],
   );
   const lastOffer = offers.at(-1) ?? null;
@@ -607,11 +610,11 @@ export function adaptBackendResult(
     : null;
   const tableOffer = finalTerms
     ? {
-        by: lastOffer?.by ?? participants[0].id,
-        x: finalTerms,
-        round: result.rounds,
-        turn: transcript.length,
-      }
+      by: lastOffer?.by ?? participants[0].id,
+      x: finalTerms,
+      round: result.rounds,
+      turn: transcript.length,
+    }
     : lastOffer;
 
   const latestDecisionByParty = new Map<string, TranscriptEntry>();
@@ -642,7 +645,7 @@ export function adaptBackendResult(
     backendOutcome: result.outcome,
   };
 
-  return { state, transcript, tableOffer };
+  return { state, transcript, tableOffer, analytics: result.analytics ?? null };
 }
 
 // ─── LLM Wording API ───
