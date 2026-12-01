@@ -14,16 +14,17 @@ export interface ModalProps {
 
 export function Modal({ children, onClose, closable = true, className = '', level = 'default' }: ModalProps) {
   const { modal, closeModal } = useUIStore();
+  const isClosable = modal?.closable ?? closable;
 
   const handleOverlayClick = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget && closable) {
+    if (e.target === e.currentTarget && isClosable) {
       closeModal();
       onClose?.();
     }
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && closable) {
+    if (e.key === 'Escape' && isClosable) {
       closeModal();
       onClose?.();
     }
@@ -37,14 +38,14 @@ export function Modal({ children, onClose, closable = true, className = '', leve
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = '';
     };
-  }, [closable, modal?.isOpen, onClose, closeModal]);
+  }, [isClosable, modal?.isOpen, onClose, closeModal]);
 
   if (!modal?.isOpen) return null;
 
   const modalContent = (
     <div className="overlay show" onClick={handleOverlayClick}>
       <div className={`modal ${level === 'l2' ? 'l2' : ''} ${className}`}>
-        {children}
+        {children ?? modal?.content}
       </div>
     </div>
   );

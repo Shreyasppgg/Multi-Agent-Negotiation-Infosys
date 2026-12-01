@@ -248,6 +248,7 @@ function SavedSessionsModal() {
     updated_at: string;
   }[]>([]);
   const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<typeof sessions[number] | null>(null);
 
   useEffect(() => {
     loadSessions();
@@ -274,10 +275,48 @@ function SavedSessionsModal() {
     } catch { showToast('Could not delete'); }
   };
 
-  const loadSaved = (session: typeof sessions[number]) => {
-    closeModal();
-    showToast('Session restore coming in a future milestone.');
-  };
+  if (selected) {
+    return (
+      <div>
+        <h2>{selected.scenario} negotiation</h2>
+        <p className="mini">
+          {new Date(selected.created_at).toLocaleString()} ·{' '}
+          {selected.outcome === 'deal' ? 'Deal' : selected.outcome === 'breakdown' ? 'No deal' : 'Deadlock'} · {selected.rounds} round(s)
+        </p>
+        {selected.outcome_reason && <p className="mini" style={{ marginTop: 4 }}>{selected.outcome_reason}</p>}
+        {selected.final_terms && Object.keys(selected.final_terms).length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <b>Final terms</b>
+            <div className="savelist" style={{ marginTop: 6 }}>
+              {Object.entries(selected.final_terms).map(([k, v]) => (
+                <div key={k} className="sv">
+                  <span>{k}</span>
+                  <b>{String(v)}</b>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {selected.satisfaction && Object.keys(selected.satisfaction).length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <b>Party satisfaction</b>
+            <div className="savelist" style={{ marginTop: 6 }}>
+              {Object.entries(selected.satisfaction).map(([k, v]) => (
+                <div key={k} className="sv">
+                  <span>{k}</span>
+                  <b>{Math.round(Number(v) * 100)}%</b>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="actions" style={{ marginTop: 14 }}>
+          <Button onClick={() => setSelected(null)}>← Back to list</Button>
+          <Button className="primary" onClick={closeModal}>Close</Button>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -306,7 +345,7 @@ function SavedSessionsModal() {
               </div>
             </div>
             <div className="row" style={{ gap: 6 }}>
-              <Button className="btn sm primary" onClick={() => loadSaved(s)}>
+              <Button className="btn sm primary" onClick={() => setSelected(s)}>
                 Review
               </Button>
               <Button className="btn sm ghost" onClick={() => delSaved(s.id)}>✕</Button>

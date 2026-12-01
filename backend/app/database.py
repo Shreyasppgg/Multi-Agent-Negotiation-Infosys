@@ -1,3 +1,4 @@
+import certifi
 """MongoDB database connection and session management."""
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
@@ -11,7 +12,7 @@ async def connect_to_mongo() -> AsyncIOMotorDatabase:
     """Create MongoDB connection."""
     global _client, _db
     if _client is None:
-        _client = AsyncIOMotorClient(settings.MONGODB_URI)
+        _client = AsyncIOMotorClient(settings.MONGODB_URI, tlsCAFile=certifi.where()) if 'mongodb+srv' in settings.MONGODB_URI else AsyncIOMotorClient(settings.MONGODB_URI)
         _db = _client[settings.MONGODB_DB_NAME]
         # Create indexes
         await _db.negotiation_sessions.create_index("created_at")
