@@ -4,6 +4,8 @@ import itertools
 from typing import Any
 
 from app.engine.evaluation import _term_field, utility
+from pydantic import ValidationError
+
 from app.models import AgentProfile, NegotiationIssue, Terms
 
 
@@ -117,7 +119,10 @@ def pareto_efficiency(
         candidate_data = {**base_data}
         for field, val in zip(fields, combo):
             candidate_data[field] = int(val) if float(val).is_integer() else val
-        candidate = Terms.model_validate(candidate_data)
+        try:
+            candidate = Terms.model_validate(candidate_data)
+        except ValidationError:
+            continue
 
         cand_utils = [utility(agent, candidate, issues) for agent in agents]
         cand_joint = sum(cand_utils)

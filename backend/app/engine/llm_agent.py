@@ -60,7 +60,7 @@ CONSTRAINTS:
 - reject MUST NOT include proposed_terms
 - counter MUST include valid proposed_terms
 - open MUST include valid proposed_terms
-- NEVER reveal your walk-away limits or private objectives in the message
+- NEVER reveal your walk-away limits or private objectives in the message{budget_rule}
 """
 
 
@@ -224,6 +224,10 @@ class LLMAgent:
         private_objectives = self.config.private_objectives or "Not specified"
         priorities = ", ".join(self.config.negotiation_priorities) if self.config.negotiation_priorities else "Not specified"
 
+        budget_rule = ""
+        if context.scenario == "budget":
+            budget_rule = "\n- BUDGET SUM RULE: eng + mkt + ops MUST equal exactly 50 (ops = 50 - eng - mkt, with ops in [5, 28])."
+
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(
             personality=self.config.personality,
             role=self.config.role,
@@ -242,6 +246,7 @@ class LLMAgent:
             current_offer=current_offer_str,
             previous_offer=previous_offer_str,
             history_summary=history_summary,
+            budget_rule=budget_rule,
         )
 
         user_prompt = f"""Current situation:
@@ -256,24 +261,54 @@ Make your decision now. Return ONLY the JSON object."""
 
         return system_prompt, user_prompt
 
-    def _parse_response(self, response: str) -> LLMAgentDecision:
+    def _parse_response(
+        self,
+        response: str,
+        scenario: str = "",
+        normalize_budget: bool = False,
+    ) -> LLMAgentDecision:
         """Parse JSON response into LLMAgentDecision."""
         data = _parse_json_response(response)
 
         # Convert concessions to Concession objects
         concessions = []
-        for c in data.get("concessions", []):
-            concessions.append(Concession(**c))
+        for c in data.get("concessions", []) or []:
+            if not isinstance(c, dict):
+                continue
+            try:
+                if c.get("previous_value") is None:
+                    c = {**c, "previous_value": c.get("new_value", 0)}
+                if c.get("new_value") is None:
+                    continue
+                concessions.append(Concession(**c))
+            except Exception:
+                continue
 
         # Handle proposed_terms
         proposed_terms = None
         if data.get("proposed_terms") is not None:
-            proposed_terms = Terms(**data["proposed_terms"])
+            raw_terms = dict(data["proposed_terms"])
+            if (
+                normalize_budget
+                and scenario == "budget"
+                and raw_terms.get("eng") is not None
+                and raw_terms.get("mkt") is not None
+            ):
+                eng = int(round(max(8, min(34, float(raw_terms["eng"])))))
+                mkt_min = max(6, 50 - 28 - eng)
+                mkt_max = min(30, 50 - 5 - eng)
+                mkt = int(round(max(mkt_min, min(mkt_max, float(raw_terms["mkt"])))))
+                raw_terms["eng"] = eng
+                raw_terms["mkt"] = mkt
+                raw_terms["ops"] = 50 - eng - mkt
+                if raw_terms.get("timeline") is not None:
+                    raw_terms["timeline"] = int(round(max(3, min(9, float(raw_terms["timeline"])))))
+            proposed_terms = Terms(**raw_terms)
 
         return LLMAgentDecision(
             action=data["action"],
-            reasoning_summary=data.get("reasoning_summary", ""),
-            message=data.get("message", ""),
+            reasoning_summary=str(data.get("reasoning_summary") or "")[:500],
+            message=str(data.get("message") or "")[:1000],
             proposed_terms=proposed_terms,
             concessions=concessions,
             confidence=data.get("confidence", 0.5),
@@ -325,7 +360,12 @@ Make your decision now. Return ONLY the JSON object."""
         for attempt in range(self.max_retries):
             try:
                 raw = self.provider.complete(system_prompt, user_prompt)
-                decision = self._parse_response(raw)
+                is_last_attempt = attempt == self.max_retries - 1
+                decision = self._parse_response(
+                    raw,
+                    scenario=context.scenario,
+                    normalize_budget=is_last_attempt,
+                )
 
                 errors = self._validate_terms(decision, context)
                 if not errors:
@@ -338,6 +378,7 @@ Make your decision now. Return ONLY the JSON object."""
 
             except Exception as e:
                 last_exception = e
+                user_prompt += f"\n\nVALIDATION ERRORS (fix these):\n{e}"
                 logger.warning(f"Agent {self.config.agent_id} LLM error (attempt {attempt+1}): {e}")
 
         # If we exhausted all retries

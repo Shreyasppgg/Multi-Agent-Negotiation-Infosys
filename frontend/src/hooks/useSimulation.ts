@@ -118,7 +118,15 @@ export function useSimulation() {
           throw new Error("Invalid configuration");
         }
 
-        const isSimMode = engineConfig.mode === 'simulation';
+        const isBuiltInBackendScenario = [
+          'vendor',
+          'job',
+          'budget',
+          'vendor_pricing',
+          'job_offer',
+          'project_budget',
+        ].includes(engineConfig.scenario);
+        const isSimMode = engineConfig.mode === 'simulation' && isBuiltInBackendScenario;
 
         // Set up hooks - minimal for simulation mode (backend runs negotiation)
         sim.setHooks({
@@ -374,6 +382,46 @@ export function useSimulation() {
       const engineConfig = useConfigStore.getState().buildEngineConfig(draft);
       if (!engineConfig) {
         throw new Error("Invalid configuration");
+      }
+
+      const isBuiltInBackend = [
+        'vendor',
+        'job',
+        'budget',
+        'vendor_pricing',
+        'job_offer',
+        'project_budget',
+      ].includes(engineConfig.scenario);
+
+      if (!isBuiltInBackend) {
+        ui.setArenaPlaying(true);
+        ui.setArenaPaused(false);
+        session.setBackendAnalytics(null);
+
+        while (true) {
+          const cur = sim?.getState();
+          if (!cur || cur.status !== 'running' || cur.blocked) break;
+          if (useUIStore.getState().arenaPaused) {
+            await new Promise((resolve) => {
+              const timer = setInterval(() => {
+                if (!useUIStore.getState().arenaPaused) {
+                  clearInterval(timer);
+                  resolve(true);
+                }
+              }, 100);
+            });
+          }
+          if (!useUIStore.getState().arenaPlaying && !force) break;
+          const stepped = await sim!.step();
+          const nextState = sim!.getState();
+          if (nextState) {
+            session.setEngineState({ ...nextState });
+          }
+          if (!stepped || !nextState || nextState.status !== 'running') break;
+          const speed = useUIStore.getState().simulationSpeed || 1;
+          await new Promise((r) => setTimeout(r, Math.max(200, 750 / speed)));
+        }
+        return;
       }
 
       // Map UI scenario ID to backend canonical ID

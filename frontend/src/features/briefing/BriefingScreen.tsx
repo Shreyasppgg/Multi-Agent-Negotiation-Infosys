@@ -11,9 +11,9 @@ import { buildBackendVendorConfig } from '@/lib/backendAdapter';
 
 export function BriefingScreen() {
   const { setScreen, go } = useUIStore();
-  const { draft, buildEngineConfig } = useConfigStore();
+  const { draft, buildEngineConfig, getResolvedScenario } = useConfigStore();
 
-  const scenario = draft.scenarioId ? getScenario(draft.scenarioId) : null;
+  const scenario = draft.scenarioId ? getResolvedScenario(draft.scenarioId) : null;
   const prac = draft.mode === 'practice';
 
   // Build config for display

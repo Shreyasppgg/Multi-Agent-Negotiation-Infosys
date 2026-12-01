@@ -631,6 +631,58 @@ export function adaptBackendResult(
       )
       .map((participant) => participant.id)
     : [];
+  const computeUtilitySnapshot = (termsMap: Record<string, number>): Record<string, number> => {
+    const scores: Record<string, number> = {};
+    for (const participant of participants) {
+      let total = 0;
+      for (const [issueId, pref] of Object.entries(participant.prefs || {})) {
+        const weight = participant.w?.[issueId] ?? pref.w ?? 0;
+        if (!weight || !(issueId in termsMap)) continue;
+        const span = pref.ideal - pref.reserve;
+        const norm = span === 0 ? 1 : Math.max(0, Math.min(1, (termsMap[issueId] - pref.reserve) / span));
+        total += weight * norm;
+      }
+      scores[participant.id] = Math.round(Math.max(0, Math.min(1, total)) * 100) / 100;
+    }
+    return scores;
+  };
+
+  const firstOfferByParty: Record<string, Record<string, number>> = {};
+  for (const participant of participants) {
+    const firstEntry = transcript.find((entry) => entry.by === participant.id && entry.x);
+    if (firstEntry?.x) {
+      firstOfferByParty[participant.id] = { ...firstEntry.x };
+    } else {
+      const idealTerms: Record<string, number> = {};
+      for (const [issueId, pref] of Object.entries(participant.prefs || {})) {
+        idealTerms[issueId] = pref.ideal;
+      }
+      firstOfferByParty[participant.id] = idealTerms;
+    }
+  }
+
+  const ownLatestTerms: Record<string, Record<string, number>> = { ...firstOfferByParty };
+  let activeTerms: Record<string, number> | null = null;
+  const offerEntries = transcript.filter((entry) => entry.x);
+  const uHist = offerEntries.map((entry, idx) => {
+    activeTerms = entry.x!;
+    ownLatestTerms[entry.by] = { ...entry.x! };
+    const isFinalDealPoint = result.outcome === 'deal' && idx === offerEntries.length - 1;
+    const u: Record<string, number> = {};
+    for (const participant of participants) {
+      const refTerms = isFinalDealPoint && tableOffer ? tableOffer.x : ownLatestTerms[participant.id];
+      u[participant.id] = computeUtilitySnapshot(refTerms)[participant.id] ?? 0;
+    }
+    return {
+      turn: entry.turn,
+      round: entry.round,
+      u,
+      risk: 0.2,
+      x: { ...activeTerms },
+      by: entry.by,
+    };
+  });
+
   const state: SimulationState = {
     ...baseState,
     agents: participants,
@@ -641,6 +693,7 @@ export function adaptBackendResult(
     table: tableOffer,
     accepts,
     transcript,
+    uHist,
     status: result.outcome === 'deal' ? 'deal' : 'breakdown',
     roundStarted: false,
     waitingHuman: false,

@@ -122,7 +122,9 @@ export function limit(state: SimulationState): number {
  */
 export function target(agent: Agent, state: SimulationState): number {
   const P = PERSONALITIES[agent.personality];
-  const t = clamp(progress(state) * (0.85 + state.pressure * 0.6), 0, 1);
+  const n = Math.max(1, state.order.length);
+  const rawProg = clamp((state.round - 1 + state.turnIdx / n) / Math.max(1, state.maxRounds - 1), 0, 1);
+  const t = clamp(rawProg * (0.9 + state.pressure * 0.55), 0, 1);
   let floor = agent.batnaU + 0.05 + (agent.skill === 'novice' ? -0.03 : agent.skill === 'expert' ? 0.02 : 0);
   floor = clamp(floor, 0, 1);
   const Tmax = P.open;

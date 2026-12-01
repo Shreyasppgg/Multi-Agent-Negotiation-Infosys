@@ -181,10 +181,11 @@ export interface SessionDraft {
   autonomy: 0 | 1 | 2 | 3;
   tab?: string;
   roleOverrides?: Record<string, Partial<Role>>;
+  customScenario?: Scenario;
 }
 
 export function buildEngineConfig(draft: SessionDraft): EngineConfig {
-  const scenario = getScenario(draft.scenarioId);
+  const scenario = draft.customScenario ?? getScenario(draft.scenarioId);
   const agents: Agent[] = draft.seats.map((rid, i) => {
     const baseRole = scenario.roles.find(r => r.id === rid);
     if (!baseRole) throw new Error(`Role not found: ${rid}`);

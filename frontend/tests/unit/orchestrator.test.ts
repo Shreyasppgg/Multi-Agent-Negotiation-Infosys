@@ -66,7 +66,7 @@ describe('Orchestrator', () => {
       expect(state).not.toBeNull();
       expect(state.round).toBe(1);
       expect(state.maxRounds).toBe(12);
-      expect(state.status).toBe('idle');
+      expect(state.status).toBe('running');
       expect(state.agents).toHaveLength(3);
       expect(state.turnIdx).toBe(0);
       expect(state.pressure).toBeCloseTo(0.32, 2); // volatile climate pressure

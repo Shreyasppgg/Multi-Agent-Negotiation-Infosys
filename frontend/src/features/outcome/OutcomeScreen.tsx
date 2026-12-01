@@ -17,9 +17,9 @@ import type { Agent, Scenario, SimulationState } from '@/engine/types';
 export function OutcomeScreen() {
   const { setScreen, go } = useUIStore();
   const { engineState, transcript, backendAnalytics } = useSessionStore();
-  const { draft, buildEngineConfig } = useConfigStore();
+  const { draft, buildEngineConfig, getResolvedScenario } = useConfigStore();
 
-  const scenario = engineState ? getScenario(engineState.scenario) : null;
+  const scenario = engineState ? getResolvedScenario(engineState.scenario) : null;
   const config = engineState ? {
     mode: engineState.agents.some(a => a.human) ? 'practice' : 'simulation',
     rounds: engineState.maxRounds,
@@ -39,7 +39,7 @@ export function OutcomeScreen() {
     if (chartRef.current) {
       drawChart(chartRef.current, 520, 220);
     }
-  }, [report]);
+  }, [engineState]);
 
   const handleNewSession = () => {
     go('mode');
@@ -249,7 +249,7 @@ function generateReport(): Report | null {
   const engineState = sessionStore.engineState;
   if (!engineState) return null;
 
-  const scenario = getScenario(engineState.scenario);
+  const scenario = useConfigStore.getState().getResolvedScenario(engineState.scenario);
   if (!scenario) return null;
 
   const deal = engineState.status === 'deal';
@@ -270,6 +270,8 @@ function generateReport(): Report | null {
       human: !!a.human,
       color: a.color,
       personality: a.personality,
+      w: a.w,
+      prefs: a.prefs,
       finalU,
       sat: Math.round((deal ? finalU : Math.min(finalU, a.batnaU)) * 100),
       batna: a.batnaU,
@@ -411,7 +413,87 @@ function createGauge(val: number, color: string, batna: number): string {
 }
 
 function drawChart(svg: SVGSVGElement, w: number, h: number) {
-  // Would draw concession chart - simplified
+  const engineState = useSessionStore.getState().engineState;
+  if (!engineState) return;
+
+  const padL = 36;
+  const padR = 16;
+  const padT = 14;
+  const padB = 24;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const history = engineState.uHist || [];
+  const agents = engineState.agents || [];
+  const parts: string[] = [];
+
+  // Horizontal grid & Y labels
+  [0, 0.5, 1].forEach((tick) => {
+    const y = padT + plotH * (1 - tick);
+    parts.push(
+      `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="#24314a" stroke-width="1" />`,
+      `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8ea0c2" font-size="10">${Math.round(tick * 100)}%</text>`
+    );
+  });
+
+  if (history.length === 0) {
+    parts.push(
+      `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="#8ea0c2" font-size="12">No offer history recorded</text>`
+    );
+    svg.innerHTML = parts.join('');
+    return;
+  }
+
+  const maxIdx = Math.max(1, history.length - 1);
+  const xAt = (idx: number) => padL + (history.length === 1 ? plotW / 2 : (idx / maxIdx) * plotW);
+  const yAt = (u: number) => padT + plotH * (1 - Math.max(0, Math.min(1, u)));
+
+  // Event markers
+  (engineState.events || []).forEach((ev: any) => {
+    const idx = history.findIndex((pt: any) => pt.round >= ev.round);
+    if (idx >= 0) {
+      const ex = xAt(idx);
+      parts.push(
+        `<line x1="${ex.toFixed(1)}" y1="${padT}" x2="${ex.toFixed(1)}" y2="${padT + plotH}" stroke="#b69cff" stroke-width="1.5" stroke-dasharray="3 3" />`
+      );
+    }
+  });
+
+  // BATNA dashed lines + agent utility trajectories
+  agents.forEach((agent: any) => {
+    const by = yAt(agent.batnaU ?? 0.25);
+    parts.push(
+      `<line x1="${padL}" y1="${by.toFixed(1)}" x2="${w - padR}" y2="${by.toFixed(1)}" stroke="${agent.color}" stroke-opacity="0.3" stroke-width="1" stroke-dasharray="4 3" />`
+    );
+
+    const pts = history.map((pt: any, idx: number) => {
+      const val = pt.u?.[agent.id] ?? 0;
+      return `${xAt(idx).toFixed(1)},${yAt(val).toFixed(1)}`;
+    });
+
+    if (pts.length > 1) {
+      parts.push(
+        `<polyline fill="none" stroke="${agent.color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="${pts.join(' ')}" />`
+      );
+    }
+
+    const lastVal = history[history.length - 1]?.u?.[agent.id] ?? 0;
+    const lx = xAt(history.length - 1);
+    const ly = yAt(lastVal);
+    parts.push(
+      `<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4" fill="${agent.color}" stroke="#0b1220" stroke-width="1.5" />`
+    );
+  });
+
+  // X-axis round labels
+  const firstRound = history[0]?.round ?? 1;
+  const lastRound = history[history.length - 1]?.round ?? firstRound;
+  parts.push(
+    `<text x="${padL}" y="${h - 6}" text-anchor="start" fill="#8ea0c2" font-size="10">R${firstRound}</text>`,
+    `<text x="${w - padR}" y="${h - 6}" text-anchor="end" fill="#8ea0c2" font-size="10">R${lastRound}</text>`
+  );
+
+  svg.innerHTML = parts.join('');
 }
 
 function exportReport() {

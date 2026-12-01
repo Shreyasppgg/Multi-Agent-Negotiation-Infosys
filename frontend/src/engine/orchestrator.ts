@@ -446,13 +446,16 @@ export class NegotiationEngine {
     let decision: 'accept' | 'reject' | 'counter' | 'open' | 'message';
     let x: Record<string, number> | null = null;
 
-    if (table && table.by !== agent.id && (u >= T || u >= P.acceptBar)) {
+    const lateDealThreshold = S.round >= S.maxRounds - 1 && S.agents.length >= 3
+      ? Math.max(agent.batnaU, T - 0.04)
+      : T;
+    if (table && table.by !== agent.id && (u >= lateDealThreshold || u >= P.acceptBar)) {
       decision = 'accept';
     } else if (!table) {
       decision = 'open';
       x = generateOffer(agent, Math.max(T, P.open - 0.02), S, this.scenario!);
     } else {
-      decision = table.by !== agent.id && u < agent.batnaU ? 'reject' : 'counter';
+      decision = 'counter';
       x = generateOffer(agent, T, S, this.scenario!);
     }
 
@@ -460,7 +463,6 @@ export class NegotiationEngine {
     const lastSpk = table && table.by !== agent.id ? table.by : null;
 
     const tone = (decision === 'accept' ? 'warm'
-      : decision === 'reject' ? (agent.personality === 'aggressive' ? 'firm' : 'wary')
       : ({ aggressive: 'firm', collaborative: 'warm', risk_averse: 'wary' }[agent.personality] || 'firm')) as import('./types').ToneLabel;
 
     const ph = phrase(agent, decision, x, table?.x || null, prevOwn?.x || null, this.scenario!);
@@ -769,9 +771,14 @@ export class NegotiationEngine {
 
   private recordUtility(): void {
     const S = this.state!;
+    if (!S.table) return;
     const u: Record<string, number> = {};
-    S.agents.forEach(a => u[a.id] = r2(utility(a, S.table && S.table.x, this.scenario!)));
-    S.uHist.push({ turn: S.turnCount, round: S.round, u, risk: S.deadlock.risk, x: S.table ? clone(S.table.x) : null, by: S.table ? S.table.by : null });
+    S.agents.forEach(a => {
+      const ownLast = S.offers.filter(o => o.by === a.id).slice(-1)[0]?.x ?? idealOffer(a, this.scenario!);
+      const ref = S.status === 'deal' ? S.table!.x : ownLast;
+      u[a.id] = r2(utility(a, ref, this.scenario!));
+    });
+    S.uHist.push({ turn: S.turnCount, round: S.round, u, risk: S.deadlock.risk, x: clone(S.table.x), by: S.table.by });
   }
 
   private snapshot(): void {

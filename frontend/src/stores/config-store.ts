@@ -2,23 +2,24 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import type { Agent, Issue, Role, Scenario, Event } from '@/engine/types';
-import { getScenario } from '@/engine/scenarios';
+import type { Issue, Role, Scenario, Event } from '@/engine/types';
+import { getScenario, createCustomScenario } from '@/engine/scenarios';
 
 interface ConfigDraft {
   scenarioId: string | null;
   mode: 'simulation' | 'practice' | null;
-  seats: string[]; // ordered role IDs
-  human: number; // seat index, -1 for simulation
+  seats: string[];
+  human: number;
   climate: 'stable' | 'volatile' | 'crisis';
   eventFreq: 0 | 1 | 2 | 3;
   rounds: number;
   deadlockN: number;
   backdrop: string;
-  roles: string[]; // orchestrator roles
+  roles: string[];
   autonomy: 0 | 1 | 2 | 3;
   tab: 'builder' | 'seats' | 'env' | 'orch';
-  // Custom scenario data
+  customName: string;
+  customBlurb: string;
   customIssues: Issue[];
   customRoles: Role[];
   customEvents: Event[];
@@ -38,6 +39,8 @@ const defaultDraft: ConfigDraft = {
   roles: ['timekeeper', 'mediator', 'enforcer', 'injector', 'auditor'],
   autonomy: 2,
   tab: 'seats',
+  customName: 'Custom',
+  customBlurb: 'Define your own roles, issues and limits for 2–5 seats.',
   customIssues: [],
   customRoles: [],
   customEvents: [],
@@ -46,36 +49,49 @@ const defaultDraft: ConfigDraft = {
 
 interface ConfigState {
   draft: ConfigDraft;
-  // Scenario selection
   setScenario: (id: string) => void;
   setMode: (mode: 'simulation' | 'practice') => void;
-  // Seats & Roles
   setSeats: (seats: string[]) => void;
   setHuman: (seat: number) => void;
   swapSeats: (from: number, to: number) => void;
   updateRole: (roleId: string, patch: Partial<Role>) => void;
-  // Environment
   setClimate: (climate: ConfigDraft['climate']) => void;
   setEventFreq: (freq: ConfigDraft['eventFreq']) => void;
   setRounds: (rounds: number) => void;
   setDeadlockN: (n: number) => void;
   setBackdrop: (backdrop: string) => void;
-  // Orchestrator
   setOrchestratorRoles: (roles: string[]) => void;
   setAutonomy: (level: 0 | 1 | 2 | 3) => void;
-  // Builder tab (custom scenarios)
+  setCustomName: (name: string) => void;
+  setCustomBlurb: (blurb: string) => void;
+  setCustomSeatCount: (count: number) => void;
+  updateCustomRoleName: (roleId: string, name: string) => void;
   setCustomIssues: (issues: Issue[]) => void;
   addCustomIssue: (issue: Issue) => void;
   removeCustomIssue: (index: number) => void;
   setCustomRoles: (roles: Role[]) => void;
   setCustomEvents: (events: Event[]) => void;
-  // Tab
   setTab: (tab: ConfigDraft['tab']) => void;
-  // Reset
   resetToTemplate: (scenario: Scenario) => void;
+  getResolvedScenario: (id?: string | null) => Scenario | null;
   validate: () => string | null;
-  // Build engine config
-  buildEngineConfig: (draft: any) => import('@/engine/types').EngineConfig;
+  buildEngineConfig: (draft?: any) => import('@/engine/types').EngineConfig;
+}
+
+function regenerateCustomRoles(issues: Issue[], count: number, existingRoles: Role[]): Role[] {
+  const safeIssues = issues.length > 0 ? issues : getScenario('custom').issues;
+  const names = existingRoles.map((r) => r.name);
+  const generated = createCustomScenario(safeIssues, count, names).roles;
+  return generated.map((role, idx) => {
+    const prev = existingRoles[idx];
+    if (!prev) return role;
+    return {
+      ...role,
+      name: prev.name || role.name,
+      personality: prev.personality || role.personality,
+      skill: prev.skill || role.skill,
+    };
+  });
 }
 
 export const useConfigStore = create<ConfigState>()(
@@ -86,6 +102,14 @@ export const useConfigStore = create<ConfigState>()(
       setScenario: (id) => {
         const scenario = getScenario(id);
         const { draft } = get();
+        if (id === 'custom') {
+          if (draft.scenarioId === 'custom' && draft.customRoles.length >= 2 && draft.seats.length >= 2) {
+            set({ draft: { ...draft, tab: 'builder' } });
+            return;
+          }
+          get().resetToTemplate(scenario);
+          return;
+        }
         const validRoleIds = new Set(scenario.roles.map((role) => role.id));
         const seatsMatchScenario =
           draft.seats.length > 0 && draft.seats.every((seat) => validRoleIds.has(seat));
@@ -178,21 +202,66 @@ export const useConfigStore = create<ConfigState>()(
         set((state) => ({ draft: { ...state.draft, autonomy } }));
       },
 
+      setCustomName: (customName) => {
+        set((state) => ({ draft: { ...state.draft, customName } }));
+      },
+
+      setCustomBlurb: (customBlurb) => {
+        set((state) => ({ draft: { ...state.draft, customBlurb } }));
+      },
+
+      setCustomSeatCount: (count) => {
+        set((state) => {
+          const clamped = Math.max(2, Math.min(5, count));
+          const customRoles = regenerateCustomRoles(
+            state.draft.customIssues,
+            clamped,
+            state.draft.customRoles
+          );
+          const seats = customRoles.map((r) => r.id);
+          const human = state.draft.mode === 'practice'
+            ? Math.min(Math.max(0, state.draft.human), seats.length - 1)
+            : -1;
+          return { draft: { ...state.draft, customRoles, seats, human } };
+        });
+      },
+
+      updateCustomRoleName: (roleId, name) => {
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            customRoles: state.draft.customRoles.map((r) =>
+              r.id === roleId ? { ...r, name } : r
+            ),
+          },
+        }));
+      },
+
       setCustomIssues: (customIssues) => {
-        set((state) => ({ draft: { ...state.draft, customIssues } }));
+        set((state) => {
+          const seatCount = Math.max(2, state.draft.seats.length || state.draft.customRoles.length || 2);
+          const customRoles = regenerateCustomRoles(customIssues, seatCount, state.draft.customRoles);
+          return { draft: { ...state.draft, customIssues, customRoles } };
+        });
       },
 
       addCustomIssue: (issue) => {
-        set((state) => ({
-          draft: { ...state.draft, customIssues: [...state.draft.customIssues, issue] },
-        }));
+        set((state) => {
+          const customIssues = [...state.draft.customIssues, issue];
+          const seatCount = Math.max(2, state.draft.seats.length || state.draft.customRoles.length || 2);
+          const customRoles = regenerateCustomRoles(customIssues, seatCount, state.draft.customRoles);
+          return { draft: { ...state.draft, customIssues, customRoles } };
+        });
       },
 
       removeCustomIssue: (index) => {
         set((state) => {
+          if (state.draft.customIssues.length <= 1) return state;
           const customIssues = [...state.draft.customIssues];
           customIssues.splice(index, 1);
-          return { draft: { ...state.draft, customIssues } };
+          const seatCount = Math.max(2, state.draft.seats.length || state.draft.customRoles.length || 2);
+          const customRoles = regenerateCustomRoles(customIssues, seatCount, state.draft.customRoles);
+          return { draft: { ...state.draft, customIssues, customRoles } };
         });
       },
 
@@ -209,43 +278,77 @@ export const useConfigStore = create<ConfigState>()(
       },
 
       resetToTemplate: (scenario) => {
-        const isCustom = scenario.custom;
+        const isCustom = Boolean(scenario.custom || scenario.id === 'custom');
+        const customBase = isCustom ? createCustomScenario(getScenario('custom').issues, 2) : null;
+        const resolvedRoles = isCustom ? customBase!.roles : scenario.roles;
+        const resolvedIssues = isCustom ? customBase!.issues : scenario.issues;
+
         set((state) => ({
           draft: {
             ...defaultDraft,
             scenarioId: scenario.id,
             mode: state.draft.mode,
-            seats: isCustom ? scenario.roles.map(r => r.id) : scenario.roles.map(r => r.id),
+            seats: resolvedRoles.map((r) => r.id),
             human: state.draft.mode === 'practice' ? 0 : -1,
             climate: scenario.climate || 'volatile',
             eventFreq: 2,
-            rounds: scenario.climate ? (({ stable: 14, volatile: 12, crisis: 9 } as const)[scenario.climate]) : 12,
+            rounds: scenario.climate
+              ? ({ stable: 14, volatile: 12, crisis: 9 } as const)[scenario.climate]
+              : 12,
             deadlockN: 3,
             backdrop: scenario.backdrop,
             roles: ['timekeeper', 'mediator', 'enforcer', 'injector', 'auditor'],
             autonomy: 2,
             tab: isCustom ? 'builder' : 'seats',
-            customIssues: isCustom ? scenario.issues : [],
-            customRoles: isCustom ? scenario.roles : [],
-            customEvents: isCustom ? scenario.events : [],
+            customName: isCustom ? 'Custom' : scenario.name,
+            customBlurb: isCustom ? getScenario('custom').blurb : scenario.blurb,
+            customIssues: isCustom ? resolvedIssues : [],
+            customRoles: isCustom ? resolvedRoles : [],
+            customEvents: isCustom ? (customBase?.events || scenario.events) : [],
             roleOverrides: {},
           },
         }));
+      },
+
+      getResolvedScenario: (id) => {
+        const { draft } = get();
+        const targetId = id ?? draft.scenarioId;
+        if (!targetId) return null;
+        const base = getScenario(targetId);
+        if (targetId !== 'custom') return base;
+
+        const issues = draft.customIssues.length > 0 ? draft.customIssues : base.issues;
+        const seatCount = Math.max(2, draft.seats.length || draft.customRoles.length || 2);
+        const roles =
+          draft.customRoles.length >= 2
+            ? draft.customRoles
+            : createCustomScenario(issues, seatCount).roles;
+
+        return {
+          ...base,
+          name: draft.customName || base.name,
+          blurb: draft.customBlurb || base.blurb,
+          backdrop: draft.backdrop || base.backdrop,
+          issues,
+          roles,
+          events: draft.customEvents.length > 0 ? draft.customEvents : base.events,
+        };
       },
 
       validate: () => {
         const { draft } = get();
         if (!draft.scenarioId) return 'Pick a scenario.';
         if (!draft.mode) return 'Pick a mode first.';
+        if (draft.seats.length < 2) return 'Configure at least 2 seats.';
         if (draft.mode === 'practice' && (draft.human < 0 || draft.human >= draft.seats.length)) {
           return 'Choose which seat you play.';
         }
-        // Additional validation would require scenario data
         return null;
       },
 
-      buildEngineConfig: (scenario) => {
+      buildEngineConfig: () => {
         const { draft } = get();
+        const resolvedScenario = get().getResolvedScenario(draft.scenarioId);
         const { buildEngineConfig } = require('@/engine/simulation');
         return buildEngineConfig({
           scenarioId: draft.scenarioId!,
@@ -261,6 +364,7 @@ export const useConfigStore = create<ConfigState>()(
           autonomy: draft.autonomy,
           tab: draft.tab,
           roleOverrides: draft.roleOverrides,
+          customScenario: resolvedScenario || undefined,
         });
       },
     }),
@@ -284,9 +388,12 @@ export const useConfigStore = create<ConfigState>()(
           roles: state.draft.roles,
           autonomy: state.draft.autonomy,
           tab: state.draft.tab,
+          customName: state.draft.customName,
+          customBlurb: state.draft.customBlurb,
           customIssues: state.draft.customIssues,
           customRoles: state.draft.customRoles,
           customEvents: state.draft.customEvents,
+          roleOverrides: state.draft.roleOverrides,
         },
       }),
     }

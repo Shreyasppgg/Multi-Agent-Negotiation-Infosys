@@ -478,7 +478,7 @@ export function ArenaScreen() {
   }, []);
 
   /* Derived values */
-  const scenario = engineState ? getScenario(engineState.scenario) : null;
+  const scenario = engineState ? useConfigStore.getState().getResolvedScenario(engineState.scenario) : null;
   const isSim = !engineState?.agents.some((a) => a.human);
   const prac = !isSim;
   const human = engineState?.agents.find((a) => a.human) || null;
