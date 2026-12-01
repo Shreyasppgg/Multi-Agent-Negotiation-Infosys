@@ -36,9 +36,7 @@ export function BriefingScreen() {
       useUIStore.getState().showToast(v);
       return;
     }
-    // Route to backend-simulation for AI-vs-AI, arena for practice (human vs AI)
-    const targetScreen = prac ? 'arena' : 'backend-simulation';
-    useUIStore.getState().setScreen(targetScreen);
+    useUIStore.getState().setScreen('arena');
   };
 
   if (!scenario || !engineConfig) {
