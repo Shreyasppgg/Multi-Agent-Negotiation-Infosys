@@ -11,10 +11,31 @@ import type {
   TranscriptEntry,
   Agent,
   ToneResult,
+  SimulationState,
+  Scenario,
 } from "@/engine/types";
 import { useUIStore } from "@/stores/ui-store";
 import { useConfigStore } from "@/stores/config-store";
 import { useSessionStore } from "@/stores/session-store";
+import { getScenario } from "@/engine/scenarios";
+import {
+  buildBackendScenarioConfig,
+  runBackendScenarioNegotiation,
+  adaptBackendResult,
+  mapUIScenarioToBackend,
+  getBackendWording,
+  BackendUnavailableError,
+  type BackendArenaUpdate,
+  type WordingRequest,
+  type WordingResponse,
+} from "@/lib/backendAdapter";
+import {
+  computeConcessionLines,
+  computeStanceBars,
+  computeZopaOverlap,
+  computeAgreementLikelihood,
+} from "@/engine/orchestrator";
+import { clamp, r2 } from "@/engine/types";
 
 
 let activeSim: Simulation | null = null;
@@ -25,44 +46,45 @@ export function useSimulation() {
   const [isInitialized, setIsInitialized] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-const ui = useUIStore(
-  useShallow((s) => ({
-    mindReveal: s.mindReveal,
-    arenaPaused: s.arenaPaused,
-    arenaPlaying: s.arenaPlaying,
-    simulationSpeed: s.simulationSpeed,
-    setArenaPlaying: s.setArenaPlaying,
-    setArenaPaused: s.setArenaPaused,
-    showToast: s.showToast,
-    setScreen: s.setScreen,
-  }))
-);
+  const ui = useUIStore(
+    useShallow((s) => ({
+      mindReveal: s.mindReveal,
+      arenaPaused: s.arenaPaused,
+      arenaPlaying: s.arenaPlaying,
+      simulationSpeed: s.simulationSpeed,
+      setArenaPlaying: s.setArenaPlaying,
+      setArenaPaused: s.setArenaPaused,
+      showToast: s.showToast,
+      setScreen: s.setScreen,
+    }))
+  );
 
   const config = useConfigStore((s) => s.draft);
   const buildEngineConfig = useConfigStore((s) => s.buildEngineConfig);
 
- const session = useSessionStore(
-  useShallow((s) => ({
-    setEngineState: s.setEngineState,
-    setTranscript: s.setTranscript,
-    appendTranscript: s.appendTranscript,
-    setTableOffer: s.setTableOffer,
-    setConcessionLines: s.setConcessionLines,
-    setStanceBars: s.setStanceBars,
-    setZopaOverlap: s.setZopaOverlap,
-    setDeadlockRisk: s.setDeadlockRisk,
-    setDeadlockStalled: s.setDeadlockStalled,
-    setAgreementLikelihood: s.setAgreementLikelihood,
-    updateAgentState: s.updateAgentState,
-    setInnerVoiceText: s.setInnerVoiceText,
-    setCurrentSpeaker: s.setCurrentSpeaker,
-    replayPlaying: s.replayPlaying,
-    setReplayTurn: s.setReplayTurn,
-    setReplayPlaying: s.setReplayPlaying,
-    setReplayPerspective: s.setReplayPerspective,
-    reset: s.reset,
-  }))
-);
+  const session = useSessionStore(
+    useShallow((s) => ({
+      setEngineState: s.setEngineState,
+      setBackendAnalytics: s.setBackendAnalytics,
+      setTranscript: s.setTranscript,
+      appendTranscript: s.appendTranscript,
+      setTableOffer: s.setTableOffer,
+      setConcessionLines: s.setConcessionLines,
+      setStanceBars: s.setStanceBars,
+      setZopaOverlap: s.setZopaOverlap,
+      setDeadlockRisk: s.setDeadlockRisk,
+      setDeadlockStalled: s.setDeadlockStalled,
+      setAgreementLikelihood: s.setAgreementLikelihood,
+      updateAgentState: s.updateAgentState,
+      setInnerVoiceText: s.setInnerVoiceText,
+      setCurrentSpeaker: s.setCurrentSpeaker,
+      replayPlaying: s.replayPlaying,
+      setReplayTurn: s.setReplayTurn,
+      setReplayPlaying: s.setReplayPlaying,
+      setReplayPerspective: s.setReplayPerspective,
+      reset: s.reset,
+    }))
+  );
 
   // Initialize simulation
   const initialize = useCallback(
@@ -96,9 +118,20 @@ const ui = useUIStore(
           throw new Error("Invalid configuration");
         }
 
-        // Set up hooks
+        const isBuiltInBackendScenario = [
+          'vendor',
+          'job',
+          'budget',
+          'vendor_pricing',
+          'job_offer',
+          'project_budget',
+        ].includes(engineConfig.scenario);
+        const isSimMode = engineConfig.mode === 'simulation' && isBuiltInBackendScenario;
+
+        // Set up hooks - minimal for simulation mode (backend runs negotiation)
         sim.setHooks({
           onThinking: async (agent: Agent) => {
+            if (isSimMode) return; // Backend handles thinking display
             session.setCurrentSpeaker(agent.id);
             session.updateAgentState(agent.id, { lastDecision: "thinking" });
             const seatEl = document.getElementById(`seat-${agent.id}`);
@@ -115,6 +148,7 @@ const ui = useUIStore(
             }
           },
           onTurn: (entry: TranscriptEntry) => {
+            if (isSimMode) return; // Backend transcript played by playBackendTranscript
             session.appendTranscript(entry);
 
             // Update current speaker and show bubble
@@ -164,16 +198,34 @@ const ui = useUIStore(
             const state = currentSim?.getState();
             if (state) {
               session.setEngineState(state);
+              // Compute and set derived metrics
+              const scenario = getScenario(state.scenario);
+              session.setConcessionLines(computeConcessionLines(state, scenario));
+              session.setStanceBars(computeStanceBars(state, scenario));
+              session.setZopaOverlap(computeZopaOverlap(state, scenario));
+              session.setDeadlockRisk(state.deadlock.risk);
+              session.setDeadlockStalled(state.deadlock.stalled);
+              session.setAgreementLikelihood(computeAgreementLikelihood(state, scenario));
             }
           },
           onUpdate: () => {
+            if (isSimMode) return; // Backend handles state updates
             const currentSim = simRef.current || activeSim;
             const state = currentSim?.getState();
             if (state) {
               session.setEngineState(state);
+              // Compute and set derived metrics
+              const scenario = getScenario(state.scenario);
+              session.setConcessionLines(computeConcessionLines(state, scenario));
+              session.setStanceBars(computeStanceBars(state, scenario));
+              session.setZopaOverlap(computeZopaOverlap(state, scenario));
+              session.setDeadlockRisk(state.deadlock.risk);
+              session.setDeadlockStalled(state.deadlock.stalled);
+              session.setAgreementLikelihood(computeAgreementLikelihood(state, scenario));
             }
           },
           onHumanTurn: (agent: Agent) => {
+            if (isSimMode) return; // No human turns in simulation mode
             session.setCurrentSpeaker(agent.id);
             session.updateAgentState(agent.id, { lastDecision: "your-turn" });
             // Focus composer input
@@ -185,7 +237,7 @@ const ui = useUIStore(
           onModal: async () => {
             return "extend";
           },
-          onEnd: (status: "deal" | "breakdown" | "running") => {
+          onEnd: (status: import('@/engine/types').SessionStatus) => {
             useUIStore.getState().setArenaPlaying(false);
             if (status === "deal") {
               ui.showToast("Deal reached! Opening the outcome report...");
@@ -199,7 +251,75 @@ const ui = useUIStore(
               }, 2200);
             }
           },
-          rephrase: undefined,
+          rephrase: async (agent: Agent, info: import('@/engine/types').RephraseInfo) => {
+            // Get current state to build the request
+            const sim = simRef.current || activeSim;
+            const state = sim?.getState();
+            if (!state) return null;
+
+            const draft = useConfigStore.getState().draft;
+            const scenarioMap: Record<string, 'vendor' | 'job' | 'budget'> = {
+              vendor_pricing: 'vendor',
+              job_offer: 'job',
+              project_budget: 'budget',
+            };
+            const backendScenario = scenarioMap[draft.scenarioId || 'vendor_pricing'];
+
+            if (!backendScenario) return null;
+
+            // Build transcript for request
+            const transcript = state.transcript.map(entry => ({
+              speaker: entry.name,
+              message: entry.text,
+              offer: entry.x || null,
+              decision: entry.decision || 'message',
+              round: entry.round,
+              deal_reached: entry.kind === 'deal',
+            }));
+
+            // Build current offer from table
+            const currentOffer = state.table?.x || null;
+
+            // Build target, walk_away, weights from agent prefs
+            const target: Record<string, number> = {};
+            const walk_away: Record<string, number> = {};
+            const weights: Record<string, number> = {};
+            for (const [issueId, pref] of Object.entries(agent.prefs)) {
+              target[issueId] = pref.ideal;
+              walk_away[issueId] = pref.reserve;
+              weights[issueId] = agent.w[issueId] || pref.w;
+            }
+
+            const request: WordingRequest = {
+              agent: {
+                id: agent.id,
+                role: agent.name,
+                personality: agent.personality as 'aggressive' | 'collaborative' | 'risk_averse',
+                skill: agent.skill,
+                wants_higher_price: agent.name.toLowerCase().includes('vendor') || agent.name.toLowerCase().includes('supplier') || agent.name.toLowerCase().includes('seller'),
+                target,
+                walk_away,
+                weights,
+              },
+              scenario: backendScenario,
+              decision: info.decision,
+              current_offer: currentOffer,
+              transcript,
+              round_number: state.round,
+              max_rounds: state.maxRounds,
+              deal_reached: info.decision === 'accept' && state.table != null &&
+                state.agents.filter(a => a.id !== state.table!.by).every(a => state.accepts.includes(a.id)) || undefined,
+              approved_terms: info.decision === 'counter' ? info.terms as any : undefined,
+            };
+
+            try {
+              const response = await getBackendWording(request);
+              return response.message;
+            } catch {
+              // Fallback to template message
+              return null;
+            }
+          },
         });
 
         await sim.init(engineConfig);
@@ -212,9 +332,17 @@ const ui = useUIStore(
           session.setTranscript([]);
           session.setTableOffer(null);
           session.setCurrentSpeaker(null);
+          // Compute initial metrics
+          const scenario = getScenario(initialState.scenario);
+          session.setConcessionLines(computeConcessionLines(initialState, scenario));
+          session.setStanceBars(computeStanceBars(initialState, scenario));
+          session.setZopaOverlap(computeZopaOverlap(initialState, scenario));
+          session.setDeadlockRisk(initialState.deadlock.risk);
+          session.setDeadlockStalled(initialState.deadlock.stalled);
+          session.setAgreementLikelihood(computeAgreementLikelihood(initialState, scenario));
           session.setInnerVoiceText(
-            engineConfig.mode === 'simulation'
-              ? 'Press Play or the space bar to start. Notes on each move will appear here.'
+            isSimMode
+              ? 'Negotiation in progress. Notes on each move will appear here.'
               : 'Coaching notes appear here. Press Hint whenever you want one.'
           );
         }
@@ -237,74 +365,137 @@ const ui = useUIStore(
     [ui, session, buildEngineConfig],
   );
 
-  // Main simulation loop
-const runLoop = useCallback(async (force = false) => {
-  const sim = simRef.current;
+  // Main simulation loop - runs backend negotiation and plays back transcript
+  const runLoop = useCallback(async (force = false) => {
+    const sim = simRef.current;
+    const state = sim?.getState();
 
-  if (!sim || !isInitialized || isLoopingRef.current) return;
+    if (!state || (state.status !== "running" && !force) || isLoopingRef.current) return;
+    if (!force && !useUIStore.getState().arenaPlaying && !session.replayPlaying) return;
 
-  isLoopingRef.current = true;
+    isLoopingRef.current = true;
 
-  let loopCount = 0;
-  const maxLoops = 100;
+    try {
+      const draft = useConfigStore.getState().draft;
 
-  try {
-    while (loopCount < maxLoops) {
-      const state = sim.getState();
-
-      if (
-        !state ||
-        state.status !== "running" ||
-        state.waitingHuman ||
-        state.blocked
-      ) {
-        break;
+      // Build backend config from engine config
+      const engineConfig = useConfigStore.getState().buildEngineConfig(draft);
+      if (!engineConfig) {
+        throw new Error("Invalid configuration");
       }
 
-      const currentUI = useUIStore.getState();
+      const isBuiltInBackend = [
+        'vendor',
+        'job',
+        'budget',
+        'vendor_pricing',
+        'job_offer',
+        'project_budget',
+      ].includes(engineConfig.scenario);
 
-      if (currentUI.arenaPaused) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        continue;
+      if (!isBuiltInBackend) {
+        ui.setArenaPlaying(true);
+        ui.setArenaPaused(false);
+        session.setBackendAnalytics(null);
+
+        while (true) {
+          const cur = sim?.getState();
+          if (!cur || cur.status !== 'running' || cur.blocked) break;
+          if (useUIStore.getState().arenaPaused) {
+            await new Promise((resolve) => {
+              const timer = setInterval(() => {
+                if (!useUIStore.getState().arenaPaused) {
+                  clearInterval(timer);
+                  resolve(true);
+                }
+              }, 100);
+            });
+          }
+          if (!useUIStore.getState().arenaPlaying && !force) break;
+          const stepped = await sim!.step();
+          const nextState = sim!.getState();
+          if (nextState) {
+            session.setEngineState({ ...nextState });
+          }
+          if (!stepped || !nextState || nextState.status !== 'running') break;
+          const speed = useUIStore.getState().simulationSpeed || 1;
+          await new Promise((r) => setTimeout(r, Math.max(200, 750 / speed)));
+        }
+        return;
       }
 
-      if (
-        !force &&
-        !currentUI.arenaPlaying &&
-        !session.replayPlaying
-      ) {
-        break;
+      // Map UI scenario ID to backend canonical ID
+      let backendScenario: 'vendor' | 'job' | 'budget';
+      if (engineConfig.scenario === 'vendor' || engineConfig.scenario === 'job' || engineConfig.scenario === 'budget') {
+        backendScenario = engineConfig.scenario;
+      } else {
+        backendScenario = mapUIScenarioToBackend(
+          engineConfig.scenario as 'vendor_pricing' | 'job_offer' | 'project_budget'
+        );
       }
 
-      const result = await sim.step();
+      const backendConfig = buildBackendScenarioConfig({
+        ...engineConfig,
+        scenario: backendScenario,
+      });
 
-      session.setEngineState(sim.getState());
+      ui.setArenaPlaying(true);
+      ui.setArenaPaused(false);
 
-      if (!result) break;
+      // Run full negotiation on backend
+      const backendResult = await runBackendScenarioNegotiation(
+        backendScenario,
+        backendConfig
+      );
 
-      const speed = useUIStore.getState().simulationSpeed;
-      const delay = speed > 0 ? 260 / speed : 120;
+      // Play back the transcript progressively
+      const update = adaptBackendResult(backendResult, state, engineConfig.agents);
+      session.setBackendAnalytics(update.analytics ?? null);
+      // Base state carries the UI scenario id; getScenario needs the canonical id
+      update.state.scenario = backendScenario;
+      await playBackendTranscript(
+        update,
+        engineConfig.agents,
+        session,
+        ui
+      );
 
-      await new Promise((resolve) => setTimeout(resolve, delay));
-
-      loopCount++;
-    }
-  } finally {
-    isLoopingRef.current = false;
-
-    const finalState = sim.getState();
-
-    if (!finalState || finalState.status !== "running") {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Backend negotiation failed";
+      ui.showToast(msg);
+      console.error(err);
+    } finally {
+      isLoopingRef.current = false;
       useUIStore.getState().setArenaPlaying(false);
     }
-  }
-}, [session, isInitialized]);
+  }, [session, ui, isInitialized]);
 
   // Toggle play/pause
   const togglePlay = useCallback(
-    (force?: boolean) => {
+    async (force?: boolean) => {
       const sim = simRef.current || activeSim;
       const state = sim?.getState();
+      const draft = useConfigStore.getState().draft;
+
+      // If status is idle, we need to start the negotiation
+      if (state && state.status === "idle") {
+        // Set status to running first
+        session.setEngineState({ ...state, status: "running" });
+
+        // For simulation mode, run backend negotiation
+        if (draft.mode === 'simulation') {
+          runLoop(true);
+          return;
+        }
+
+        // For practice mode, start local simulation loop
+        ui.setArenaPlaying(true);
+        ui.setArenaPaused(false);
+        runLoop(true);
+        return;
+      }
+
+      // Normal toggle play/pause for running state
       if (!state || state.status !== "running") {
         ui.showToast("Session finished, open the outcome report.");
         return;
@@ -314,19 +505,185 @@ const runLoop = useCallback(async (force = false) => {
       ui.setArenaPaused(false);
       if (playing) runLoop(true);
     },
-    [ui, runLoop],
+    [ui, runLoop, session],
+  );
+
+  // Play back backend transcript progressively (turn by turn)
+  const playBackendTranscript = useCallback(
+    async (
+      update: BackendArenaUpdate,
+      participants: Agent[],
+      sessionStore: typeof session,
+      uiStore: typeof ui
+    ) => {
+      // Start with empty transcript and initial state
+      sessionStore.setEngineState({
+        ...update.state,
+        transcript: [],
+        offers: [],
+        accepts: [],
+        table: null,
+      });
+      sessionStore.setTranscript([]);
+      sessionStore.setTableOffer(null);
+      sessionStore.setCurrentSpeaker(null);
+
+      uiStore.setArenaPlaying(true);
+      uiStore.setArenaPaused(false);
+
+      // Play each transcript entry with delay
+      for (let i = 0; i < update.transcript.length; i++) {
+        const entry = update.transcript[i];
+
+        // Check if paused (read live store state — captured snapshot goes stale)
+        const liveUI = useUIStore.getState();
+        if (liveUI.arenaPaused) {
+          await new Promise((resolve) => {
+            const checkPaused = setInterval(() => {
+              if (!useUIStore.getState().arenaPaused) {
+                clearInterval(checkPaused);
+                resolve(true);
+              }
+            }, 100);
+          });
+        }
+
+        // Check if stopped
+        if (!useUIStore.getState().arenaPlaying) return;
+
+        // Append this entry
+        sessionStore.appendTranscript(entry);
+        sessionStore.setCurrentSpeaker(entry.by);
+
+        // Visual reaction: speaking bubble + .speaking class (matches local engine onTurn)
+        if (entry.by !== "orchestrator") {
+          const seatEl = document.getElementById(`seat-${entry.by}`);
+          const bubble = seatEl?.querySelector('.bubble');
+          if (seatEl && bubble) {
+            document.querySelectorAll('.seat').forEach((s) => s.classList.remove('speaking', 'waiting'));
+            seatEl.classList.add('speaking');
+            bubble.className = 'bubble show';
+            bubble.textContent = entry.text && entry.text.length > 120 ? entry.text.slice(0, 117) + '…' : (entry.text || '');
+            const speed = useUIStore.getState().simulationSpeed;
+            setTimeout(() => {
+              bubble.classList.remove('show');
+              seatEl.classList.remove('speaking');
+            }, 2600 / Math.min(2, speed || 1));
+          }
+        }
+
+        // Update table offer if this entry has one
+        if (entry.x) {
+          sessionStore.setTableOffer({
+            by: entry.by,
+            x: entry.x,
+            round: entry.round,
+            turn: entry.turn,
+          });
+        }
+
+        // Update agent states
+        const agent = participants.find((a) => a.id === entry.by);
+        if (agent) {
+          sessionStore.updateAgentState(agent.id, {
+            lastDecision: entry.decision || "message",
+            currentTone: entry.tone || "neutral",
+          });
+        }
+
+        // Update engine state progressively
+        let currentState;
+        if (i === update.transcript.length - 1) {
+          // Last entry - set final state
+          currentState = update.state;
+          sessionStore.setEngineState(currentState);
+          sessionStore.setTableOffer(update.tableOffer);
+        } else {
+          // Intermediate state — recompute accepts and emo progressively
+          const slice = update.transcript.slice(0, i + 1);
+          const latestByParty = new Map<string, TranscriptEntry>();
+          for (const e of slice) latestByParty.set(e.by, e);
+          const latestTableOffer = update.tableOffer;
+          const accepts = latestTableOffer
+            ? participants
+              .filter((p) => p.id !== latestTableOffer.by)
+              .filter((p) => latestByParty.get(p.id)?.decision === 'accept')
+              .map((p) => p.id)
+            : [];
+
+          // Build emo per agent from their last seen utility (backend returns uSelf per turn)
+          const emo: Record<string, { v: number; a: number; hist: number[]; ahist: number[] }> = {};
+          participants.forEach((p) => {
+            const lastSelf = slice.filter((e) => e.by === p.id).pop();
+            const u = lastSelf?.uSelf ?? 0.45;
+            const v = clamp((u - 0.45) / 0.55 * 1.2 - 0.45, -1, 1) * 0.8;
+            const a = clamp(0.3 + Math.abs(u - 0.45) * 0.9, 0, 1);
+            const hv = clamp(r2(v), -1, 1);
+            emo[p.id] = { v, a, hist: [hv], ahist: [r2(a)] };
+          });
+
+          currentState = {
+            ...update.state,
+            transcript: slice,
+            offers: update.state.offers.slice(0, i + 1),
+            turnCount: i + 1,
+            accepts,
+            emo,
+          };
+          sessionStore.setEngineState(currentState);
+        }
+
+        // Compute and set derived metrics for current state
+        const scenario = getScenario(update.state.scenario);
+        sessionStore.setConcessionLines(computeConcessionLines(currentState, scenario));
+        sessionStore.setStanceBars(computeStanceBars(currentState, scenario));
+        sessionStore.setZopaOverlap(computeZopaOverlap(currentState, scenario));
+        sessionStore.setDeadlockRisk(currentState.deadlock.risk);
+        sessionStore.setDeadlockStalled(currentState.deadlock.stalled);
+        sessionStore.setAgreementLikelihood(computeAgreementLikelihood(currentState, scenario));
+
+        // Delay based on simulation speed
+        const speed = uiStore.simulationSpeed;
+        const delay = speed > 0 ? 800 / speed : 400;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+
+      // Negotiation complete
+      uiStore.setArenaPlaying(false);
+      uiStore.setArenaPaused(false);
+    },
+    [session, ui]
   );
 
   const stepOnce = useCallback(async () => {
     const sim = simRef.current || activeSim;
     const state = sim?.getState();
+    const draft = useConfigStore.getState().draft;
+
+    // If status is idle, start the negotiation first
+    if (state && state.status === "idle") {
+      session.setEngineState({ ...state, status: "running" });
+
+      // For simulation mode, run backend negotiation (single step plays one transcript entry)
+      if (draft.mode === 'simulation') {
+        runLoop(true);
+        return;
+      }
+
+      // For practice mode, use local engine
+      ui.setArenaPlaying(true);
+      ui.setArenaPaused(false);
+      runLoop(true);
+      return;
+    }
+
     if (!state || state.status !== "running") return;
     useUIStore.getState().setArenaPlaying(false);
     useUIStore.getState().setArenaPaused(false);
     if (!sim) return;
     await sim.step();
     session.setEngineState(sim.getState());
-  }, [session]);
+  }, [session, ui, runLoop]);
 
   const togglePause = useCallback(() => {
     const sim = simRef.current || activeSim;

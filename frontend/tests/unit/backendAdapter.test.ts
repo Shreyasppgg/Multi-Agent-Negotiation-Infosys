@@ -445,7 +445,7 @@ describe('backend adapter', () => {
     await runBackendNegotiation(vendor, buyer, 8);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8000/negotiate/run',
+      'http://localhost:8000/api/v1/negotiate/run',
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({

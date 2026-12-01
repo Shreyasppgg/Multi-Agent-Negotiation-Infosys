@@ -1,0 +1,195 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('AI-AI Simulation Mode - End-to-End', () => {
+  test.setTimeout(120000);
+
+  test('Custom Scenario AI-AI Simulation converges and renders full Outcome & Replay', async ({ page }) => {
+    await page.goto('/');
+
+    // 1. Home -> Mode (Simulation)
+    await page.click('button:has-text("Start new negotiation")');
+    await page.click('.modecard:has(h3:has-text("Simulation, Watch"))');
+
+    // 2. Scenario -> Custom
+    await page.click('.scard:has(h3:has-text("Custom"))');
+    await page.click('button:has-text("Next: Table setup")');
+
+    // 3. Setup -> Builder tab: configure 3 seats and custom names
+    await expect(page.locator('button:has-text("Builder")')).toBeVisible();
+    const textInputs = page.locator('#setup input:not([type="number"]):not([type="checkbox"])');
+    await textInputs.nth(0).fill('SaaS Partnership');
+    await page.click('button:has-text("3 seats")');
+
+    // Rename the 3 custom parties
+    await textInputs.nth(2).fill('Alpha Corp');
+    await textInputs.nth(3).fill('Beta Labs');
+    await textInputs.nth(4).fill('Gamma Ventures');
+
+    // Set climate to Stable in Environment tab
+    await page.click('button:has-text("Environment")');
+    await page.click('.rcard:has(b:has-text("Stable"))');
+
+    // 4. Proceed to Observer Briefing
+    await page.click('#setup .actions button.primary');
+    await expect(page.locator('#briefing')).toContainText('Observer briefing');
+    await expect(page.locator('#briefing')).toContainText('Alpha Corp');
+    await expect(page.locator('#briefing')).toContainText('Beta Labs');
+    await expect(page.locator('#briefing')).toContainText('Gamma Ventures');
+    await expect(page.locator('#briefing')).toContainText('Simulation (AI vs AI)');
+
+    // 5. Enter Arena & watch AI-AI turns execute
+    await page.click('#briefing .actions button.primary');
+    await expect(page.locator('#arena')).toBeVisible();
+    await expect(page.locator('#arena')).toContainText(/saas partnership/i);
+
+    // Wait for simulation to finish (either auto-transitions to #outcome or shows Finish button)
+    await page.waitForFunction(
+      () => {
+        const outcome = document.querySelector('#outcome');
+        if (outcome) return true;
+        const arenaText = document.querySelector('#arena')?.textContent || '';
+        return arenaText.includes('Deal reached') || arenaText.includes('Breakdown') || arenaText.includes('No deal');
+      },
+      { timeout: 60000 }
+    );
+
+    if (await page.locator('#arena button:has-text("Finish")').isVisible()) {
+      await page.click('#arena button:has-text("Finish")');
+    }
+
+    // 6. Verify Outcome Screen
+    await expect(page.locator('#outcome')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#outcome')).toContainText(/saas partnership/i);
+    await expect(page.locator('#outcome')).toContainText('Alpha Corp');
+    await expect(page.locator('#outcome')).toContainText('Beta Labs');
+    await expect(page.locator('#outcome')).toContainText('Gamma Ventures');
+
+    // Verify Concession timeline SVG rendered trajectories
+    const chartPrimitives = await page.locator('#outchart line, #outchart polyline, #outchart circle').count();
+    expect(chartPrimitives).toBeGreaterThan(4);
+
+    // 7. Open Replay Lab and verify turn scrubber works
+    await page.click('button:has-text("Open Replay Lab")');
+    await expect(page.locator('#replay')).toBeVisible({ timeout: 10000 });
+  });
+
+  test('Project Budget AI-AI Simulation enforces 50L sum constraint and renders analytics', async ({ page }) => {
+    // Mock FastAPI /api/v1/negotiate/run with a realistic 3-party Budget simulation response
+    await page.route('**/api/v1/negotiate/run', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          scenario: 'budget',
+          outcome: 'deal',
+          outcome_reason: 'All parties accepted the offer at round 4.',
+          rounds: 4,
+          final_terms: { eng: 22, mkt: 15, ops: 13, timeline: 6 },
+          satisfaction: { 'Eng Head': 0.68, 'Mkt Head': 0.56, 'Ops Head': 0.62 },
+          personalities: {
+            'Eng Head': 'aggressive',
+            'Mkt Head': 'collaborative',
+            'Ops Head': 'risk_averse',
+          },
+          parties: [
+            { id: 'eng', role: 'Eng Head', personality: 'aggressive', skill: 'skilled' },
+            { id: 'mkt', role: 'Mkt Head', personality: 'collaborative', skill: 'skilled' },
+            { id: 'ops', role: 'Ops Head', personality: 'risk_averse', skill: 'skilled' },
+          ],
+          transcript: [
+            {
+              round: 1,
+              speaker: 'Eng Head',
+              speaker_id: 'eng',
+              decision: 'open',
+              utility: 0.92,
+              message: 'Engineering requires 28L to hit Q3 delivery milestones.',
+              offer: { eng: 28, mkt: 12, ops: 10, timeline: 5 },
+              reasoning: 'Anchor high on engineering allocation.',
+            },
+            {
+              round: 2,
+              speaker: 'Mkt Head',
+              speaker_id: 'mkt',
+              decision: 'counter',
+              utility: 0.78,
+              message: 'We need at least 18L for launch campaigns; proposing 20/18/12.',
+              offer: { eng: 20, mkt: 18, ops: 12, timeline: 6 },
+              reasoning: 'Rebalance toward marketing growth.',
+            },
+            {
+              round: 3,
+              speaker: 'Ops Head',
+              speaker_id: 'ops',
+              decision: 'counter',
+              utility: 0.62,
+              message: 'To keep support stable, let us agree on 22L Eng, 15L Mkt, 13L Ops over 6 months.',
+              offer: { eng: 22, mkt: 15, ops: 13, timeline: 6 },
+              reasoning: 'Balanced 50L split satisfying all walk-aways.',
+            },
+            {
+              round: 4,
+              speaker: 'Eng Head',
+              speaker_id: 'eng',
+              decision: 'accept',
+              utility: 0.68,
+              message: 'Agreed. 22L gives us enough runway.',
+              offer: null,
+              reasoning: 'Above BATNA and acceptable.',
+            },
+            {
+              round: 4,
+              speaker: 'Mkt Head',
+              speaker_id: 'mkt',
+              decision: 'accept',
+              utility: 0.56,
+              message: 'Accepted. Let us execute.',
+              offer: null,
+              reasoning: 'Acceptable campaign budget.',
+            },
+          ],
+          analytics: {
+            zopa: {
+              has_zopa: true,
+              issues: {
+                eng: { min: 16, max: 26, overlap: true },
+                mkt: { min: 12, max: 20, overlap: true },
+                ops: { min: 10, max: 18, overlap: true },
+                timeline: { min: 4, max: 8, overlap: true },
+              },
+            },
+            pareto: {
+              is_pareto_optimal: true,
+              efficiency_score: 0.96,
+              agreement_joint_utility: 1.86,
+              best_feasible_joint_utility: 1.94,
+              value_left_on_table: 0.08,
+              party_utilities: { eng: 0.68, mkt: 0.56, ops: 0.62 },
+            },
+          },
+        }),
+      });
+    });
+
+    await page.goto('/');
+    await page.click('button:has-text("Start new negotiation")');
+    await page.click('.modecard:has(h3:has-text("Simulation, Watch"))');
+    await page.click('.scard:has(h3:has-text("Project Budget"))');
+    await page.click('button:has-text("Next: Table setup")');
+    await page.click('#setup .actions button.primary');
+
+    await expect(page.locator('#briefing')).toContainText('Eng Head');
+    await expect(page.locator('#briefing')).toContainText('Mkt Head');
+    await expect(page.locator('#briefing')).toContainText('Ops Head');
+
+    await page.click('#briefing .actions button.primary');
+    await expect(page.locator('#arena')).toContainText('Deal reached', { timeout: 20000 });
+    await page.click('#arena button:has-text("Finish")');
+
+    await expect(page.locator('#outcome')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('#outcome')).toContainText('Deal reached in 4 rounds');
+    await expect(page.locator('#outcome')).toContainText('₹22 L');
+    await expect(page.locator('#outcome')).toContainText('₹15 L');
+    await expect(page.locator('#outcome')).toContainText('₹13 L');
+  });
+});

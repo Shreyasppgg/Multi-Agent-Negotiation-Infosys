@@ -6,6 +6,9 @@ import { Modal } from '@/components/ui/Modal';
 import { Drawer } from '@/components/ui/Drawer';
 import { AmbientCanvas } from '@/components/ui/AmbientCanvas';
 import { useUIStore } from '@/stores/ui-store';
+import { useSessionStore } from '@/stores/session-store';
+import { useConfigStore } from '@/stores/config-store';
+import { saveNegotiationSession } from '@/features/sessions/session-api';
 
 export function Providers({ children }: { children: ReactNode }) {
   const { modal, drawer, reducedMotion, tooltipsEnabled } = useUIStore();
@@ -54,7 +57,46 @@ export function Providers({ children }: { children: ReactNode }) {
                 <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
               </svg>
             </button>
-            <button className="ibtn" data-tip="Save and exit" onClick={() => useUIStore.getState().showToast('Save not yet implemented')}>
+            <button className="ibtn" data-tip="Save and exit" onClick={async () => {
+              const ui = useUIStore.getState();
+              const { engineState, transcript, tableOffer, backendAnalytics } = useSessionStore.getState();
+              const { engineConfig } = useConfigStore.getState();
+              if (!engineState || !engineConfig) {
+                ui.showToast('Start a negotiation first to save');
+                return;
+              }
+              try {
+                const satisfaction: Record<string, number> = {};
+                for (const a of engineState.agents) {
+                  const hist = engineState.uHist?.[a.id] ?? [];
+                  satisfaction[a.id] = hist.length > 0 ? hist[hist.length - 1] : 0;
+                }
+                await saveNegotiationSession({
+                  scenario: engineConfig.scenario,
+                  opener_personality: engineState.agents[0]?.personality ?? 'aggressive',
+                  responder_personality: engineState.agents[1]?.personality ?? 'collaborative',
+                  max_rounds: engineConfig.rounds,
+                  config: null,
+                  outcome: engineState.backendOutcome ?? (engineState.status === 'deal' ? 'deal' : 'deadlock'),
+                  outcome_reason: engineState.endReason || 'Saved manually',
+                  rounds: engineState.round,
+                  final_terms: (tableOffer as Record<string, unknown> | null) ?? null,
+                  satisfaction,
+                  transcript: transcript as unknown as Array<Record<string, unknown>>,
+                  analytics: (backendAnalytics as unknown as Record<string, unknown> | null) ?? null,
+                  parties: engineState.agents.map((a) => ({
+                    id: a.id,
+                    role: a.name,
+                    personality: a.personality,
+                    skill: a.skill,
+                  })),
+                });
+                ui.showToast('Session saved to MongoDB');
+                ui.setScreen('home');
+              } catch {
+                ui.showToast('Could not save session');
+              }
+            }}>
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
                 <path d="M17 21v-8H7v8M7 3v5h8"/>

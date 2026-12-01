@@ -26,10 +26,12 @@ export function SetupScreen() {
     setScenario, setMode, setSeats, setHuman, swapSeats,
     updateRole, setClimate, setEventFreq, setRounds, setDeadlockN,
     setBackdrop, setOrchestratorRoles, setAutonomy, setTab,
-    resetToTemplate, validate, buildEngineConfig
+    setCustomName, setCustomBlurb, setCustomSeatCount, updateCustomRoleName,
+    setCustomIssues, addCustomIssue, removeCustomIssue,
+    resetToTemplate, getResolvedScenario, validate, buildEngineConfig
   } = useConfigStore();
 
-  const scenario = draft.scenarioId ? getScenario(draft.scenarioId) : null;
+  const scenario = draft.scenarioId ? getResolvedScenario(draft.scenarioId) : null;
   const isCustom = scenario?.custom;
 
   const tabs = isCustom
@@ -65,97 +67,109 @@ export function SetupScreen() {
   };
 
   // Render different tabs
-  const renderBuilderTab = () => (
-    <div className="grid g2">
-      <Card>
-        <h3>Scenario</h3>
-        <Input
-          label="Scenario name"
-          value={scenario?.name || ''}
-          onChange={(e) => {
-            if (scenario) scenario.name = e.target.value;
-          }}
-        />
-        <Input
-          label="Short description"
-          value={scenario?.blurb || ''}
-          onChange={(e) => {
-            if (scenario) scenario.blurb = e.target.value;
-          }}
-        />
-        <div className="field">
-          <label className="lbl">Number of seats</label>
-          <Segmented
-            options={[
-              { value: 2, label: '2 seats' },
-              { value: 3, label: '3 seats' },
-              { value: 4, label: '4 seats' },
-              { value: 5, label: '5 seats' },
-            ]}
-            value={draft.seats.length}
-            onChange={(v) => {
-              const n = Number(v);
-              const names = scenario?.roles.map((r: Role) => r.name) || [];
-              // This would need proper custom scenario regeneration
-            }}
+  const renderBuilderTab = () => {
+    const issues = scenario?.issues || [];
+    const updateIssueField = (idx: number, patch: Partial<Issue>) => {
+      const next = issues.map((item, i) => {
+        if (i !== idx) return item;
+        const merged = { ...item, ...patch };
+        if (merged.max <= merged.min) merged.max = merged.min + Math.max(1, merged.step || 1);
+        if (merged.step <= 0) merged.step = 1;
+        return merged;
+      });
+      setCustomIssues(next);
+    };
+
+    return (
+      <div className="grid g2">
+        <Card>
+          <h3>Scenario</h3>
+          <Input
+            label="Scenario name"
+            value={draft.customName || scenario?.name || ''}
+            onChange={(e) => setCustomName(e.target.value)}
           />
-        </div>
-        <div className="lbl">Party names</div>
-        {scenario?.roles.map((r: Role, i: number) => (
-          <div key={r.id} className="row" style={{ margin: '6px 0' }}>
-            <span className="dot" style={{ background: SEAT_COLORS[i], width: 24, height: 24, fontSize: 10 }}>
-              {i + 1}
-            </span>
-            <Input
-              style={{ flex: 1 }}
-              value={r.name}
-              onChange={(e) => { r.name = e.target.value; }}
+          <Input
+            label="Short description"
+            value={draft.customBlurb || scenario?.blurb || ''}
+            onChange={(e) => setCustomBlurb(e.target.value)}
+          />
+          <div className="field">
+            <label className="lbl">Number of seats</label>
+            <Segmented
+              options={[
+                { value: 2, label: '2 seats' },
+                { value: 3, label: '3 seats' },
+                { value: 4, label: '4 seats' },
+                { value: 5, label: '5 seats' },
+              ]}
+              value={draft.seats.length || 2}
+              onChange={(v) => setCustomSeatCount(Number(v))}
             />
           </div>
-        ))}
-      </Card>
-      <Card>
-        <div className="row between">
-          <h3>Issues (1–5)</h3>
-          <Button className="btn sm" onClick={() => {
-            if (scenario && scenario.issues.length < 5) {
-              scenario.issues.push({
-                id: 'i' + Date.now(),
-                label: 'New issue',
-                kind: 'num',
-                unit: '',
-                min: 0, max: 10, step: 1
-              });
-            }
-          }} disabled={!scenario || scenario.issues.length >= 5}>
-            <Plus size={14} /> Add issue
-          </Button>
-        </div>
-        <div className="issueed mini" style={{ fontWeight: 700 }}>
-          <span>Label</span><span>Unit</span><span>Min</span><span>Max</span><span>Step</span><span></span>
-        </div>
-        {scenario?.issues.map((is: Issue, i: number) => (
-          <div key={is.id} className="issueed">
-            <Input value={is.label} onChange={(e) => { is.label = e.target.value; }} />
-            <Input value={is.unit || ''} onChange={(e) => { is.unit = e.target.value; }} />
-            <Input type="number" value={is.min} onChange={(e) => { is.min = +e.target.value; }} />
-            <Input type="number" value={is.max} onChange={(e) => { is.max = +e.target.value; }} />
-            <Input type="number" value={is.step} onChange={(e) => { is.step = +e.target.value; }} />
-            <Button className="btn sm ghost" onClick={() => {
-              if (scenario && scenario.issues.length > 1) {
-                scenario.issues.splice(i, 1);
-              }
-            }} disabled={!scenario || scenario.issues.length <= 1}>
-              <Trash2 size={14} />
+          <div className="lbl">Party names</div>
+          {scenario?.roles.map((r: Role, i: number) => (
+            <div key={r.id} className="row" style={{ margin: '6px 0' }}>
+              <span className="dot" style={{ background: SEAT_COLORS[i], width: 24, height: 24, fontSize: 10 }}>
+                {i + 1}
+              </span>
+              <Input
+                style={{ flex: 1 }}
+                value={r.name}
+                onChange={(e) => updateCustomRoleName(r.id, e.target.value)}
+              />
+            </div>
+          ))}
+        </Card>
+        <Card>
+          <div className="row between">
+            <h3>Issues (1–5)</h3>
+            <Button
+              className="btn sm"
+              onClick={() => {
+                if (issues.length < 5) {
+                  addCustomIssue({
+                    id: 'i' + Date.now(),
+                    label: 'New issue',
+                    kind: 'num',
+                    unit: '',
+                    min: 0,
+                    max: 10,
+                    step: 1,
+                  });
+                }
+              }}
+              disabled={issues.length >= 5}
+            >
+              <Plus size={14} /> Add issue
             </Button>
           </div>
-        ))}
-        <p className="mini" style={{ marginTop: 8 }}>
-          Editing issues regenerates each party's preferences. Fine-tune them per seat in the Seats tab.
-        </p>
-      </Card>
-    </div>
-  );
+          <div className="issueed mini" style={{ fontWeight: 700 }}>
+            <span>Label</span><span>Unit</span><span>Min</span><span>Max</span><span>Step</span><span></span>
+          </div>
+          {issues.map((is: Issue, i: number) => (
+            <div key={is.id} className="issueed">
+              <Input value={is.label} onChange={(e) => updateIssueField(i, { label: e.target.value })} />
+              <Input value={is.unit || ''} onChange={(e) => updateIssueField(i, { unit: e.target.value })} />
+              <Input type="number" value={is.min} onChange={(e) => updateIssueField(i, { min: +e.target.value })} />
+              <Input type="number" value={is.max} onChange={(e) => updateIssueField(i, { max: +e.target.value })} />
+              <Input type="number" value={is.step} onChange={(e) => updateIssueField(i, { step: +e.target.value })} />
+              <Button
+                className="btn sm ghost"
+                onClick={() => removeCustomIssue(i)}
+                disabled={issues.length <= 1}
+              >
+                <Trash2 size={14} />
+              </Button>
+            </div>
+          ))}
+          <p className="mini" style={{ marginTop: 8 }}>
+            Editing issues regenerates each party's preferences. Fine-tune them per seat in the Seats tab.
+          </p>
+        </Card>
+      </div>
+    );
+  };
 
   const renderSeatsTab = () => {
     const n = draft.seats.length;

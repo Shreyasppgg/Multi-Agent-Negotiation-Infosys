@@ -17,7 +17,7 @@ export function ReplayScreen() {
   const { engineState, transcript } = useSessionStore();
   const { draft } = useConfigStore();
 
-  const scenario = engineState ? getScenario(engineState.scenario) : null;
+  const scenario = engineState ? useConfigStore.getState().getResolvedScenario(engineState.scenario) : null;
   const config = engineState ? { mode: engineState.agents.some(a => a.human) ? 'practice' : 'simulation' } : null;
   const prac = config?.mode === 'practice';
   const maxTurn = engineState?.turnCount || 0;

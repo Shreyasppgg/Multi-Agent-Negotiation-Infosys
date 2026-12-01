@@ -1,1 +1,10 @@
-.vscode
+.DS_Store
+.claude
+.claude/worktrees/fix-api-gaps
+.superpowers
+/docs/superpowers
+frontend/skills-lock.json
+frontend/docs/ui-redesign-inventory.md
+frontend/docs/ui-redesign-plan.md
+test-results/
+.vscode/settings.json

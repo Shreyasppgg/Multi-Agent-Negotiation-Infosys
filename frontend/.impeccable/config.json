@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "C:/Users/pande/OneDrive/Desktop/mans/frontend/src/app/globals.css"
+        ],
+        "createdAt": "2026-11-28T10:29:59.974Z",
+        "reason": "Intentional note component design: colored left border indicates note/info/warning type, not a side-tab navigation pattern"
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-11-28T10:30:06.540Z",
+        "reason": "Project design system uses Inter; prototype is built on Inter; switching fonts would break visual fidelity with reference implementation"
+      }
+    ]
+  }
+}

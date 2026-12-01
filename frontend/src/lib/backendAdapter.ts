@@ -5,12 +5,48 @@ import type {
   SimulationState,
   TranscriptEntry,
 } from '@/engine/types';
+import type { BackendAnalytics } from '@/features/arena/backend-simulation-api';
 import { formatTurnReason } from '@/lib/backendResultPresentation';
 
-export type BackendDecision = 'open' | 'counter' | 'accept' | 'reject';
+export type BackendDecision = 'open' | 'counter' | 'accept' | 'reject' | 'message' | 'walk';
 export type BackendOutcome = 'deal' | 'breakdown' | 'deadlock';
 type BackendPersonality = 'aggressive' | 'collaborative' | 'risk_averse';
 export type BackendScenario = 'vendor' | 'job' | 'budget';
+
+export interface WordingRequest {
+  agent: {
+    id: string;
+    role: string;
+    personality: BackendPersonality;
+    skill: Agent['skill'];
+    wants_higher_price: boolean;
+    target: Record<string, number>;
+    walk_away: Record<string, number>;
+    weights: Record<string, number>;
+  };
+  scenario: BackendScenario;
+  decision: BackendDecision;
+  current_offer: Record<string, number> | null;
+  transcript: Array<{
+    speaker: string;
+    message: string;
+    offer: Record<string, number> | null;
+    decision: BackendDecision;
+    round: number;
+    deal_reached?: boolean;
+  }>;
+  round_number: number;
+  max_rounds: number;
+  deal_reached?: boolean;
+  approved_terms?: Record<string, number>;
+}
+
+export interface WordingResponse {
+  message: string | null;
+  source: 'llm' | 'fallback';
+  provider: string | null;
+  model: string | null;
+}
 
 // Frontend UI scenario IDs (for display)
 export type UISenarioId = 'vendor_pricing' | 'job_offer' | 'project_budget';
@@ -112,6 +148,7 @@ interface BackendRunResponse {
     skill: 'novice' | 'skilled' | 'expert';
   }>;
   transcript: BackendTranscriptEntry[];
+  analytics?: BackendAnalytics | null;
 }
 
 export interface BackendScenarioConfig {
@@ -129,6 +166,9 @@ export interface BackendScenarioConfig {
   rounds_limit: number;
   deadlock_after_stalled_rounds: number;
   constraint?: { type: 'sum'; total: number; derived: string; of: string[] };
+  climate?: 'stable' | 'volatile' | 'crisis';
+  event_frequency?: number;
+  orchestrator_autonomy?: number;
 }
 
 export type BackendVendorConfig = BackendScenarioConfig;
@@ -217,6 +257,9 @@ export function buildBackendScenarioConfig(engineConfig: EngineConfig): BackendS
     opener_id: openerId,
     rounds_limit: engineConfig.rounds,
     deadlock_after_stalled_rounds: engineConfig.deadlockN,
+    climate: engineConfig.climate,
+    event_frequency: engineConfig.eventFreq,
+    orchestrator_autonomy: engineConfig.orchestrator.autonomy,
     ...(engineConfig.scenarioDef.constraint
       ? { constraint: engineConfig.scenarioDef.constraint }
       : {}),
@@ -234,9 +277,14 @@ export interface BackendArenaUpdate {
   state: SimulationState;
   transcript: TranscriptEntry[];
   tableOffer: Offer | null;
+  analytics?: BackendAnalytics | null;
 }
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL ??
+  process.env.NEXT_PUBLIC_API_BASE_URL ??
+  'http://localhost:8000'
+).replace(/\/api\/v1\/?$/, '').replace(/\/+$/, '');
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -360,8 +408,8 @@ function toEngineIssueValues(
     BackendTerms,
     'salary' | 'bonus' | 'start' | 'remote' | 'eng' | 'mkt' | 'ops' | 'timeline'
   >> = scenario === 'job'
-    ? ['salary', 'bonus', 'start', 'remote']
-    : ['eng', 'mkt', 'ops', 'timeline'];
+      ? ['salary', 'bonus', 'start', 'remote']
+      : ['eng', 'mkt', 'ops', 'timeline'];
   const values: Record<string, number> = {};
   for (const field of fields) {
     const value = terms[field];
@@ -385,7 +433,7 @@ async function postBackendNegotiation(
 ): Promise<BackendRunResponse> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}/negotiate/run`, {
+    response = await fetch(`${API_URL}/api/v1/negotiate/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
@@ -496,13 +544,13 @@ function findSpeakerAgent(
   const backendRole = backendRoleForSpeaker(speaker);
   return backendRole
     ? participants.find((agent) =>
-        [agent.id, agent.name, agent.title].some((value) => {
-          const role = normalizeRole(value);
-          return backendRole === 'vendor'
-            ? role.includes('vendor') || role.includes('supplier')
-            : role.includes('buyer') || role.includes('purchas') || role.includes('procurement');
-        }),
-      )
+      [agent.id, agent.name, agent.title].some((value) => {
+        const role = normalizeRole(value);
+        return backendRole === 'vendor'
+          ? role.includes('vendor') || role.includes('supplier')
+          : role.includes('buyer') || role.includes('purchas') || role.includes('procurement');
+      }),
+    )
     : undefined;
 }
 
@@ -553,11 +601,11 @@ export function adaptBackendResult(
   const offers: Offer[] = transcript.flatMap((entry) =>
     entry.x
       ? [{
-          by: entry.by,
-          x: entry.x,
-          round: entry.round,
-          turn: entry.turn,
-        }]
+        by: entry.by,
+        x: entry.x,
+        round: entry.round,
+        turn: entry.turn,
+      }]
       : [],
   );
   const lastOffer = offers.at(-1) ?? null;
@@ -566,11 +614,11 @@ export function adaptBackendResult(
     : null;
   const tableOffer = finalTerms
     ? {
-        by: lastOffer?.by ?? participants[0].id,
-        x: finalTerms,
-        round: result.rounds,
-        turn: transcript.length,
-      }
+      by: lastOffer?.by ?? participants[0].id,
+      x: finalTerms,
+      round: result.rounds,
+      turn: transcript.length,
+    }
     : lastOffer;
 
   const latestDecisionByParty = new Map<string, TranscriptEntry>();
@@ -583,6 +631,58 @@ export function adaptBackendResult(
       )
       .map((participant) => participant.id)
     : [];
+  const computeUtilitySnapshot = (termsMap: Record<string, number>): Record<string, number> => {
+    const scores: Record<string, number> = {};
+    for (const participant of participants) {
+      let total = 0;
+      for (const [issueId, pref] of Object.entries(participant.prefs || {})) {
+        const weight = participant.w?.[issueId] ?? pref.w ?? 0;
+        if (!weight || !(issueId in termsMap)) continue;
+        const span = pref.ideal - pref.reserve;
+        const norm = span === 0 ? 1 : Math.max(0, Math.min(1, (termsMap[issueId] - pref.reserve) / span));
+        total += weight * norm;
+      }
+      scores[participant.id] = Math.round(Math.max(0, Math.min(1, total)) * 100) / 100;
+    }
+    return scores;
+  };
+
+  const firstOfferByParty: Record<string, Record<string, number>> = {};
+  for (const participant of participants) {
+    const firstEntry = transcript.find((entry) => entry.by === participant.id && entry.x);
+    if (firstEntry?.x) {
+      firstOfferByParty[participant.id] = { ...firstEntry.x };
+    } else {
+      const idealTerms: Record<string, number> = {};
+      for (const [issueId, pref] of Object.entries(participant.prefs || {})) {
+        idealTerms[issueId] = pref.ideal;
+      }
+      firstOfferByParty[participant.id] = idealTerms;
+    }
+  }
+
+  const ownLatestTerms: Record<string, Record<string, number>> = { ...firstOfferByParty };
+  let activeTerms: Record<string, number> | null = null;
+  const offerEntries = transcript.filter((entry) => entry.x);
+  const uHist = offerEntries.map((entry, idx) => {
+    activeTerms = entry.x!;
+    ownLatestTerms[entry.by] = { ...entry.x! };
+    const isFinalDealPoint = result.outcome === 'deal' && idx === offerEntries.length - 1;
+    const u: Record<string, number> = {};
+    for (const participant of participants) {
+      const refTerms = isFinalDealPoint && tableOffer ? tableOffer.x : ownLatestTerms[participant.id];
+      u[participant.id] = computeUtilitySnapshot(refTerms)[participant.id] ?? 0;
+    }
+    return {
+      turn: entry.turn,
+      round: entry.round,
+      u,
+      risk: 0.2,
+      x: { ...activeTerms },
+      by: entry.by,
+    };
+  });
+
   const state: SimulationState = {
     ...baseState,
     agents: participants,
@@ -593,6 +693,7 @@ export function adaptBackendResult(
     table: tableOffer,
     accepts,
     transcript,
+    uHist,
     status: result.outcome === 'deal' ? 'deal' : 'breakdown',
     roundStarted: false,
     waitingHuman: false,
@@ -601,5 +702,56 @@ export function adaptBackendResult(
     backendOutcome: result.outcome,
   };
 
-  return { state, transcript, tableOffer };
+  return { state, transcript, tableOffer, analytics: result.analytics ?? null };
+}
+
+// ─── LLM Wording API ───
+
+export async function getBackendWording(
+  request: WordingRequest,
+  signal?: AbortSignal,
+): Promise<WordingResponse> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/api/v1/negotiate/wording`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+      signal,
+      cache: 'no-store',
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new BackendUnavailableError();
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new BackendApiError(response.status, {
+      error: 'parse_error',
+      message: 'FastAPI returned a response that was not valid JSON.',
+    });
+  }
+
+  if (!response.ok) {
+    let errorResponse: BackendErrorResponse;
+    if (isRecord(payload) && 'error' in payload) {
+      errorResponse = payload as unknown as BackendErrorResponse;
+    } else if (isRecord(payload) && typeof payload.detail === 'string') {
+      errorResponse = {
+        error: 'http_error',
+        message: payload.detail,
+      };
+    } else {
+      errorResponse = {
+        error: 'http_error',
+        message: `FastAPI request failed (${response.status}).`,
+      };
+    }
+    throw new BackendApiError(response.status, errorResponse);
+  }
+
+  return payload as WordingResponse;
 }

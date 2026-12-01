@@ -396,8 +396,8 @@ describe('Utility Module', () => {
       const agent2 = { ...testAgent, id: 'test2', prefs: { price: { ideal: 0, reserve: 100, w: 0.6 }, timeline: { ideal: 10, reserve: 1, w: 0.4 } }, w: { price: 0.6, timeline: 0.4 } };
       const state: SimulationState = { ...testState, agents: [testAgent, agent2] };
 
-      const offer1 = generateOffer(testAgent, 0.5, state, testScenario);
-      const offer2 = generateOffer(agent2, 0.5, state, testScenario);
+      const offer1 = generateOffer(testAgent, 0.75, state, testScenario);
+      const offer2 = generateOffer(agent2, 0.75, state, testScenario);
 
       // They should prefer opposite directions
       expect(offer1.price).toBeGreaterThan(offer2.price);

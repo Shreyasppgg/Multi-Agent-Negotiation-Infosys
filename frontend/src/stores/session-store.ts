@@ -1,5 +1,5 @@
 'use client';
-
+import type { BackendAnalytics } from '@/features/arena/backend-simulation-api';
 import { create } from 'zustand';
 import type { SimulationState, TranscriptEntry, Offer, Agent, AgentThought } from '@/engine/types';
 
@@ -52,6 +52,9 @@ interface SessionState {
   currentSpeaker: string | null;
   setCurrentSpeaker: (id: string | null) => void;
 
+  backendAnalytics: BackendAnalytics | null;
+  setBackendAnalytics: (analytics: BackendAnalytics | null) => void;
+
   // Replay state
   replayTurn: number;
   setReplayTurn: (turn: number) => void;
@@ -82,12 +85,13 @@ const defaultState = {
   deadlockStalled: 0,
   agreementLikelihood: 0,
   agentStates: new Map(),
-  innerVoiceText: 'Waiting for the first move…',
+  innerVoiceText: 'Negotiation in progress. Notes on each move will appear here.',
   currentSpeaker: null,
   replayTurn: 0,
   replayPlaying: false,
   replayPerspective: null,
   forkedFrom: null,
+  backendAnalytics: null,
 };
 
 export const useSessionStore = create<SessionState>((set, get) => ({
@@ -106,7 +110,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   setDeadlockRisk: (deadlockRisk) => set({ deadlockRisk }),
   setDeadlockStalled: (deadlockStalled) => set({ deadlockStalled }),
   setAgreementLikelihood: (agreementLikelihood) => set({ agreementLikelihood }),
-
+  setBackendAnalytics: (backendAnalytics) => set({ backendAnalytics }),
   updateAgentState: (agentId, patch) => {
     const agentStates = new Map(get().agentStates);
     const current = agentStates.get(agentId) || {

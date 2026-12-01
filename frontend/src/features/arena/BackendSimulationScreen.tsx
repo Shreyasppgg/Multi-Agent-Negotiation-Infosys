@@ -1,5 +1,5 @@
 "use client";
-
+import { AnalyticsSummaryCard } from "./AnalyticsSummaryCard";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Play } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -16,6 +16,7 @@ import {
   type BackendNegotiationResult,
   type BackendTerms,
 } from "./backend-simulation-api";
+import { saveNegotiationSession } from "@/features/sessions/session-api";
 
 const BACKEND_ROLES = {
   vendor: { opener: "vendor", responder: "buyer" },
@@ -45,7 +46,7 @@ function buildRequest(
   const getPersonality = (roleId: string) => {
     const role = scenario.roles.find((candidate) => candidate.id === roleId);
     const personality: PersonalityType =
-      roleOverrides[roleId]?.personality ?? role?.personality ?? "collaborative";
+      roleOverrides?.[roleId]?.personality ?? role?.personality ?? "collaborative";
     return toBackendPersonality(personality);
   };
 
@@ -78,11 +79,11 @@ function formatTerms(scenario: BackendNegotiationResult["scenario"], terms: Back
   const payment = terms.payment_days === undefined
     ? []
     : [[
-        scenario === "job" ? "Payment days" : "Payment",
-        scenario === "job"
-          ? `${number(terms.payment_days)} days`
-          : `${number(terms.payment_days)} days after delivery`,
-      ]];
+      scenario === "job" ? "Payment days" : "Payment",
+      scenario === "job"
+        ? `${number(terms.payment_days)} days`
+        : `${number(terms.payment_days)} days after delivery`,
+    ]];
 
   if (scenario === "vendor") {
     return [
@@ -129,7 +130,35 @@ export function BackendSimulationScreen() {
       try {
         const request = buildRequest(draft);
         const response = await runBackendNegotiation(request, controller.signal);
-        if (!controller.signal.aborted) setResult(response);
+        if (!controller.signal.aborted) {
+          setResult(response);
+
+          // Save completed negotiation session to MongoDB
+          try {
+            await saveNegotiationSession({
+              scenario: response.scenario,
+              opener_personality: request.opener_personality,
+              responder_personality: request.responder_personality,
+              max_rounds: request.max_rounds,
+              config: request.config ?? null,
+              outcome: response.outcome,
+              outcome_reason: response.outcome_reason,
+              rounds: response.rounds,
+              final_terms: response.final_terms ?? null,
+              satisfaction: response.satisfaction,
+              transcript: response.transcript,
+              analytics: response.analytics ?? null,
+              parties: response.parties.map((party) => ({
+                id: party.id,
+                role: party.role,
+                personality: party.personality,
+                skill: party.skill,
+              })),
+            });
+          } catch {
+            // Don't fail the UI if saving fails
+          }
+        }
       } catch (reason) {
         if (!controller.signal.aborted) {
           setError(reason instanceof Error ? reason.message : "The backend negotiation failed.");
@@ -211,6 +240,7 @@ export function BackendSimulationScreen() {
               ))}
             </div>
           </Card>
+          <AnalyticsSummaryCard analytics={result.analytics} />
 
           <Card className="backend-run">
             <h3>Negotiation transcript</h3>

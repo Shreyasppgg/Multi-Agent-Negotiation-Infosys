@@ -5,7 +5,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 
 interface UIState {
   // Screen navigation
-  currentScreen: 'home' | 'mode' | 'scenario' | 'setup' | 'briefing' | 'arena' | 'outcome' | 'replay';
+  currentScreen: 'home' | 'mode' | 'scenario' | 'setup' | 'briefing' | 'arena' | 'backend-simulation' | 'outcome' | 'replay';
   setScreen: (screen: UIState['currentScreen']) => void;
   go: (screen: UIState['currentScreen']) => void;
   back: () => void;
