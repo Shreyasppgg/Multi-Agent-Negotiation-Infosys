@@ -433,7 +433,7 @@ async function postBackendNegotiation(
 ): Promise<BackendRunResponse> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}/negotiate/run`, {
+    response = await fetch(`${API_URL}/api/v1/negotiate/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
@@ -713,7 +713,7 @@ export async function getBackendWording(
 ): Promise<WordingResponse> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}/negotiate/wording`, {
+    response = await fetch(`${API_URL}/api/v1/negotiate/wording`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),

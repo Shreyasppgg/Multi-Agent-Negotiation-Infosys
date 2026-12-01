@@ -219,7 +219,7 @@ export function runBackendNegotiation(
   request: BackendNegotiationRequest,
   signal?: AbortSignal,
 ) : Promise<BackendNegotiationResult> {
-  return apiRequest<unknown>("/negotiate/run", {
+  return apiRequest<unknown>("/api/v1/negotiate/run", {
     method: "POST",
     body: request,
     signal,

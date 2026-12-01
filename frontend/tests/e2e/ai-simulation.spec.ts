@@ -74,8 +74,8 @@ test.describe('AI-AI Simulation Mode - End-to-End', () => {
   });
 
   test('Project Budget AI-AI Simulation enforces 50L sum constraint and renders analytics', async ({ page }) => {
-    // Mock FastAPI /negotiate/run with a realistic 3-party Budget simulation response
-    await page.route('**/negotiate/run', async (route) => {
+    // Mock FastAPI /api/v1/negotiate/run with a realistic 3-party Budget simulation response
+    await page.route('**/api/v1/negotiate/run', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
