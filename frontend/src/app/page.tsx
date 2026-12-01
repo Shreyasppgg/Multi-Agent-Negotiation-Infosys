@@ -10,6 +10,7 @@ import { BriefingScreen } from '@/features/briefing/BriefingScreen';
 import { ArenaScreen } from '@/features/arena/ArenaScreen';
 import { OutcomeScreen } from '@/features/outcome/OutcomeScreen';
 import { ReplayScreen } from '@/features/replay/ReplayScreen';
+import { BackendSimulationScreen } from '@/features/arena/BackendSimulationScreen';
 
 export default function Page() {
   const { currentScreen, renderStepper } = useUIStore();
@@ -27,6 +28,7 @@ export default function Page() {
       case 'setup': return <SetupScreen />;
       case 'briefing': return <BriefingScreen />;
       case 'arena': return <ArenaScreen />;
+      case 'backend-simulation': return <BackendSimulationScreen />;
       case 'outcome': return <OutcomeScreen />;
       case 'replay': return <ReplayScreen />;
       default: return <HomeScreen />;
