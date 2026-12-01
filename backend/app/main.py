@@ -1,17 +1,30 @@
 ﻿"""FastAPI application entry point."""
 
 from pathlib import Path
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
 from app.api.errors import register_exception_handlers
-from app.api.routes import health, negotiation
+from app.api.routes import health, negotiation, sessions
+from app.database import connect_to_mongo, close_mongo_connection
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    await connect_to_mongo()
+    yield
+    # Shutdown
+    await close_mongo_connection()
+
 
 app = FastAPI(
     title="Negotiation Arena API",
     description="AI-driven multi-agent negotiation platform",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -27,6 +40,7 @@ register_exception_handlers(app)
 # Include routers
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(negotiation.router, prefix="/api/v1")
+app.include_router(sessions.router, prefix="/api/v1")
 
 
 @app.get("/", include_in_schema=False)

@@ -19,6 +19,12 @@ from app.models.scenario import (
     PartyInfo,
     NegotiationResponse,
 )
+from app.models.session import (
+    NegotiationSessionBase,
+    NegotiationSessionCreate,
+    NegotiationSessionInDB,
+    NegotiationSessionResponse,
+)
 
 __all__ = [
     # Negotiation
@@ -37,4 +43,9 @@ __all__ = [
     "TranscriptEntry",
     "PartyInfo",
     "NegotiationResponse",
+    # Session
+    "NegotiationSessionBase",
+    "NegotiationSessionCreate",
+    "NegotiationSessionInDB",
+    "NegotiationSessionResponse",
 ]

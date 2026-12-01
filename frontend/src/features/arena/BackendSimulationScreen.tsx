@@ -16,6 +16,7 @@ import {
   type BackendNegotiationResult,
   type BackendTerms,
 } from "./backend-simulation-api";
+import { saveNegotiationSession } from "@/features/sessions/session-api";
 
 const BACKEND_ROLES = {
   vendor: { opener: "vendor", responder: "buyer" },
@@ -129,7 +130,35 @@ export function BackendSimulationScreen() {
       try {
         const request = buildRequest(draft);
         const response = await runBackendNegotiation(request, controller.signal);
-        if (!controller.signal.aborted) setResult(response);
+        if (!controller.signal.aborted) {
+          setResult(response);
+
+          // Save completed negotiation session to MongoDB
+          try {
+            await saveNegotiationSession({
+              scenario: response.scenario,
+              opener_personality: request.opener_personality,
+              responder_personality: request.responder_personality,
+              max_rounds: request.max_rounds,
+              config: request.config ?? null,
+              outcome: response.outcome,
+              outcome_reason: response.outcome_reason,
+              rounds: response.rounds,
+              final_terms: response.final_terms ?? null,
+              satisfaction: response.satisfaction,
+              transcript: response.transcript,
+              analytics: response.analytics ?? null,
+              parties: response.parties.map((party) => ({
+                id: party.id,
+                role: party.role,
+                personality: party.personality,
+                skill: party.skill,
+              })),
+            });
+          } catch {
+            // Don't fail the UI if saving fails
+          }
+        }
       } catch (reason) {
         if (!controller.signal.aborted) {
           setError(reason instanceof Error ? reason.message : "The backend negotiation failed.");

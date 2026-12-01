@@ -9,6 +9,7 @@ import { getScenario } from '@/engine/scenarios';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { SEAT_COLORS } from '@/engine/types';
+import { listSessions, deleteSession } from '@/features/sessions/session-api';
 
 
 interface SeatDemo {
@@ -38,6 +39,7 @@ export function HomeScreen() {
   const { setScreen, setAmbientEnabled } = useUIStore();
   const heroTableRef = useRef<HTMLDivElement>(null);
   const [initialized, setInitialized] = useState(false);
+  const [savedCount, setSavedCount] = useState(0);
 
   /* ── Keep ambient on while on home ── */
   useEffect(() => {
@@ -102,6 +104,16 @@ export function HomeScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    const loadCount = async () => {
+      try {
+        const data = await listSessions({ limit: 50 });
+        setSavedCount(data.length);
+      } catch { /* ignore */ }
+    };
+    void loadCount();
+  }, []);
+
   /* ── Quick Demo ──
      Mirrors the prototype's quickDemo():
        sel = { mode:'simulation', scenario:'vendor' }
@@ -145,7 +157,7 @@ export function HomeScreen() {
             </Button>
             <Button onClick={quickDemo}>Quick demo</Button>
             <Button className="ghost" onClick={openSaved}>
-              Saved sessions <span className="pill" id="savedcount">0</span>
+              Saved sessions <span className="pill" id="savedcount">{savedCount}</span>
             </Button>
           </div>
           <div className="spacer"></div>
@@ -221,55 +233,87 @@ export function HomeScreen() {
 /* ── Saved Sessions Modal ── */
 function SavedSessionsModal() {
   const { closeModal, openModal, showToast } = useUIStore();
+  const [sessions, setSessions] = useState<{
+    id: string;
+    scenario: string;
+    outcome: string;
+    outcome_reason: string;
+    rounds: number;
+    final_terms: Record<string, unknown> | null;
+    satisfaction: Record<string, number>;
+    transcript: Array<Record<string, unknown>>;
+    analytics: Record<string, unknown> | null;
+    parties: Array<{ id: string; role: string; personality: string; skill: string }>;
+    created_at: string;
+    updated_at: string;
+  }[]>([]);
+  const [loading, setLoading] = useState(false);
 
-  const getSavedSessions = () => {
-    try { return JSON.parse(localStorage.getItem('na.sessions') || '[]'); }
-    catch { return []; }
-  };
+  useEffect(() => {
+    loadSessions();
+  }, []);
 
-  const sessions = getSavedSessions();
-
-  const delSaved = (i: number) => {
+  async function loadSessions() {
+    setLoading(true);
     try {
-      const L = JSON.parse(localStorage.getItem('na.sessions') || '[]');
-      L.splice(i, 1);
-      localStorage.setItem('na.sessions', JSON.stringify(L));
+      const data = await listSessions({ limit: 50 });
+      setSessions(data);
+    } catch {
+      showToast('Could not load saved sessions');
+      setSessions([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const delSaved = async (sessionId: string) => {
+    try {
+      await deleteSession(sessionId);
       showToast('Session deleted');
-      closeModal();
-      setTimeout(() => openModal(<SavedSessionsModal />, true), 0);
+      await loadSessions();
     } catch { showToast('Could not delete'); }
   };
 
-  const loadSaved = (_i: number) => {
+  const loadSaved = (session: typeof sessions[number]) => {
     closeModal();
     showToast('Session restore coming in a future milestone.');
   };
 
+  if (loading) {
+    return (
+      <div>
+        <h2>Saved sessions</h2>
+        <p className="mini">Loading…</p>
+        <div className="actions">
+          <Button onClick={closeModal}>Close</Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
       <h2>Saved sessions</h2>
-      <p className="mini">Stored in this browser only.</p>
+      <p className="mini">Stored on the server.</p>
       <div className="savelist">
-        {sessions.length > 0 ? sessions.map((s: any, i: number) => (
+        {sessions.length > 0 ? sessions.map((s, i) => (
           <div key={i} className="sv">
             <div>
-              <b>{s.title}</b>
+              <b>{s.scenario} negotiation</b>
               <div className="mini">
-                {new Date(s.at).toLocaleString()},{' '}
-                {s.S?.status === 'running'
-                  ? 'In progress, round ' + s.S.round
-                  : s.S?.status === 'deal' ? 'Deal' : 'No deal'}
+                {new Date(s.created_at).toLocaleString()},{' '}
+                {s.outcome === 'deal' ? 'Deal' : s.outcome === 'breakdown' ? 'No deal' : 'Deadlock'} · {s.rounds} round(s)
               </div>
             </div>
             <div className="row" style={{ gap: 6 }}>
-              <Button className="btn sm primary" onClick={() => loadSaved(i)}>
-                {s.S?.status === 'running' ? 'Resume' : 'Review'}
+              <Button className="btn sm primary" onClick={() => loadSaved(s)}>
+                Review
               </Button>
-              <Button className="btn sm ghost" onClick={() => delSaved(i)}>✕</Button>
+              <Button className="btn sm ghost" onClick={() => delSaved(s.id)}>✕</Button>
             </div>
           </div>
         )) : (
-          <div className="note info">No saved sessions yet. Use in the header during a session.</div>
+          <div className="note info">No saved sessions yet. Negotiations are saved automatically after they complete.</div>
         )}
       </div>
       <div className="actions">

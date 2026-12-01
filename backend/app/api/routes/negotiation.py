@@ -1,9 +1,12 @@
 """Negotiation endpoints."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 
 from app.schemas.negotiation import RunRequest, NegotiationResponse, WordingRequest, WordingResponse
 from app.services.negotiation_service import run_negotiation
+from app.services.session_service import create_session as create_session_service
+from app.models.session import NegotiationSessionCreate
+from app.database import get_database
 from app.engine.llm_wording import generate_wording
 from app.models import AgentProfile, Terms
 
@@ -11,9 +14,40 @@ router = APIRouter(prefix="/negotiate", tags=["negotiation"])
 
 
 @router.post("/run", response_model=NegotiationResponse)
-async def negotiate(req: RunRequest):
-    """Run a negotiation simulation."""
-    return run_negotiation(req)
+async def negotiate(req: RunRequest, background_tasks: BackgroundTasks):
+    """Run a negotiation simulation and save session to database."""
+    result = run_negotiation(req)
+
+    # Save session in background
+    background_tasks.add_task(_save_negotiation_session, result, req)
+
+    return result
+
+
+async def _save_negotiation_session(result: dict, req: RunRequest):
+    """Save negotiation session to MongoDB."""
+    try:
+        db = get_database()
+        session = NegotiationSessionCreate(
+            scenario=req.scenario,
+            opener_personality=req.opener_personality or "aggressive",
+            responder_personality=req.responder_personality or "collaborative",
+            max_rounds=req.max_rounds,
+            config=req.config.model_dump() if req.config else None,
+            outcome=result["outcome"],
+            outcome_reason=result["outcome_reason"],
+            rounds=result["rounds"],
+            final_terms=result["final_terms"],
+            satisfaction=result["satisfaction"],
+            transcript=result["transcript"],
+            analytics=result.get("analytics"),
+            parties=result["parties"],
+        )
+        await create_session_service(db, session)
+    except Exception:
+        # Log but don't fail the request
+        import logging
+        logging.getLogger(__name__).exception("Failed to save negotiation session")
 
 
 @router.post("/wording", response_model=WordingResponse)
