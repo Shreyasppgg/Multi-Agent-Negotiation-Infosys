@@ -229,7 +229,7 @@
         <div class="logo" aria-hidden="true">N</div>
         <div><strong>Negotiation Arena</strong><small>Multi-agent simulation lab</small></div>
       </div>
-      <div class="status"><span class="status-dot"></span> LOCAL API · PORT 8000</div>
+      <div class="status"><span class="status-dot"></span> <span id="api-port-label">LOCAL API · PORT 8005</span></div>
     </header>
 
     <section class="intro">
@@ -395,11 +395,13 @@
             .join(' &nbsp;·&nbsp; ')}
         </div>` : '';
 
+      const deadlock = data.analytics?.deadlock;
       const analytics = data.analytics ? `
         <div class="summary-terms">
           ZOPA possible: <strong>${data.analytics.zopa?.deal_possible ? 'Yes' : 'No'}</strong>
           &nbsp;·&nbsp; Avg overlap: <strong>${Math.round((data.analytics.zopa?.average_overlap_ratio ?? 0) * 100)}%</strong>
           ${data.analytics.pareto ? `&nbsp;·&nbsp; Pareto efficiency: <strong>${Math.round((data.analytics.pareto.efficiency_score ?? 0) * 100)}%</strong> (${data.analytics.pareto.is_pareto_optimal ? 'Optimal' : 'Suboptimal'})` : ''}
+          ${deadlock ? `&nbsp;·&nbsp; Deadlock risk: <strong>${Math.round((deadlock.final_risk ?? 0) * 100)}%</strong> (interventions: <strong>${(deadlock.interventions ?? []).length}</strong>)` : ''}
         </div>` : '';
 
       out.innerHTML = `
@@ -437,12 +439,19 @@
         renderResult(data);
         roundTag.textContent = `${data.rounds} ROUNDS · ${String(data.outcome).toUpperCase()}`;
       } catch (error) {
-        out.innerHTML = `<div class="error">${escapeHtml(error.message)}<br>Check that the backend is running on port 8000, then try again.</div>`;
+        const portText = window.location.port || '8005';
+        out.innerHTML = `<div class="error">${escapeHtml(error.message)}<br>Check that the backend is running on port ${escapeHtml(portText)}, then try again.</div>`;
         roundTag.textContent = 'REQUEST FAILED';
       } finally {
         runButton.disabled = false;
         runButton.innerHTML = '▶ &nbsp; Run negotiation';
       }
+    }
+
+    const activePort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+    const portLabel = document.getElementById('api-port-label');
+    if (portLabel && window.location.port) {
+      portLabel.textContent = `LOCAL API · PORT ${activePort}`;
     }
 
     document.getElementById('sc').addEventListener('change', updateSetup);
