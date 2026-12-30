@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
-from app.engine.evaluation import _term_field, utility
+from app.engine.evaluation import _score, _term_field, first_issue_beyond_batna, utility
 from pydantic import ValidationError
 
 from app.models import AgentProfile, NegotiationIssue, Terms
@@ -157,4 +157,96 @@ def pareto_efficiency(
         "party_utilities": {
             agent.id: u for agent, u in zip(agents, agreement_utils)
         },
+    }
+
+
+def compute_objective_satisfaction(
+    agents: list[AgentProfile],
+    on_table: Terms | None,
+    issues: list[NegotiationIssue],
+    outcome: str = "deal",
+    transcript: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compute per-agent objective satisfaction scores, issue attainments, and fairness metrics."""
+    deal_reached = outcome == "deal" and on_table is not None
+    per_agent: dict[str, dict[str, Any]] = {}
+
+    for agent in agents:
+        table_utility = utility(agent, on_table, issues) if on_table is not None else 0.0
+        objective_score = round(table_utility * 100, 1) if deal_reached else 0.0
+        within_walk_away = (
+            on_table is not None
+            and first_issue_beyond_batna(agent, on_table, issues) is None
+        )
+
+        # Track agent's opening offer & total concessions from transcript
+        agent_offers = [
+            entry["offer"]
+            for entry in (transcript or [])
+            if entry.get("speaker_id") == agent.id and entry.get("offer") is not None
+        ]
+        opening_utility = 1.0
+        if agent_offers:
+            try:
+                opening_terms = Terms.model_validate(agent_offers[0])
+                opening_utility = utility(agent, opening_terms, issues)
+            except Exception:
+                opening_utility = 1.0
+
+        concession_delta = round(max(0.0, opening_utility - table_utility), 3) if on_table is not None else 0.0
+
+        issue_breakdown: dict[str, dict[str, Any]] = {}
+        if on_table is not None:
+            for issue in issues:
+                field = _term_field(issue)
+                val = getattr(on_table, field)
+                target_val = getattr(agent.target, field)
+                walk_away_val = getattr(agent.batna, field)
+                attainment = round(_score(val, walk_away_val, target_val), 3)
+                issue_breakdown[issue.id] = {
+                    "value": val,
+                    "target": target_val,
+                    "walk_away": walk_away_val,
+                    "weight": round(float(agent.weights.get(issue.id, 0.0)), 3),
+                    "attainment": attainment,
+                }
+
+        per_agent[agent.id] = {
+            "agent_id": agent.id,
+            "role": agent.role,
+            "personality": agent.personality,
+            "table_utility": table_utility,
+            "objective_score": objective_score,
+            "within_walk_away": within_walk_away,
+            "opening_utility": opening_utility,
+            "concession_delta": concession_delta,
+            "offers_made": len(agent_offers),
+            "issue_breakdown": issue_breakdown,
+        }
+
+    scores = [item["objective_score"] for item in per_agent.values()]
+    joint_satisfaction = round(sum(scores) / len(scores), 1) if scores else 0.0
+    fairness_gap = round(max(scores) - min(scores), 1) if scores else 0.0
+    if fairness_gap <= 15.0:
+        fairness_label = "Balanced"
+    elif fairness_gap <= 30.0:
+        fairness_label = "Uneven"
+    else:
+        fairness_label = "Lopsided"
+
+    nash_welfare = 0.0
+    if deal_reached and per_agent:
+        prod = 1.0
+        for item in per_agent.values():
+            prod *= max(0.001, item["table_utility"])
+        nash_welfare = round(prod, 4)
+
+    return {
+        "deal_reached": deal_reached,
+        "joint_satisfaction": joint_satisfaction,
+        "fairness_gap": fairness_gap,
+        "fairness_label": fairness_label,
+        "all_within_walk_away": all(item["within_walk_away"] for item in per_agent.values()) if on_table is not None else False,
+        "nash_welfare": nash_welfare,
+        "per_agent": per_agent,
     }

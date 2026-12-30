@@ -5,7 +5,7 @@ Replaces the deterministic rule-based engine with LLM-powered agents.
 
 from __future__ import annotations
 from app.engine import llm_provider
-from app.engine.analytics import analyze_zopa, pareto_efficiency
+from app.engine.analytics import analyze_zopa, compute_objective_satisfaction, pareto_efficiency
 from app.engine.deadlock import DeadlockDetector
 import logging
 from typing import Optional
@@ -376,6 +376,13 @@ def _run_configured_negotiation(config: NegotiationConfig, scenario: str) -> dic
         if outcome == "deal" and on_table is not None
         else None
     )
+    objective_satisfaction = compute_objective_satisfaction(
+        agent_list,
+        on_table,
+        issues,
+        outcome=outcome,
+        transcript=transcript,
+    )
     return {
         "scenario": scenario,
         "personalities": {party.role: party.personality for party in config.parties},
@@ -401,6 +408,7 @@ def _run_configured_negotiation(config: NegotiationConfig, scenario: str) -> dic
             "zopa": zopa_report,
             "pareto": pareto_report,
             "deadlock": detector.summary(),
+            "objective_satisfaction": objective_satisfaction,
         },
     }
 

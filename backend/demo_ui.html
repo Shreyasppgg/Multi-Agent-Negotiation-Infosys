@@ -878,13 +878,26 @@
       }).join('');
 
       const outcome = ['deal', 'deadlock', 'breakdown'].includes(data.outcome) ? data.outcome : 'deadlock';
-      const scores = Object.entries(data.satisfaction).map(([name, value]) => {
-        const percentage = Math.max(0, Math.min(100, Math.round(Number(value) * 100)));
-        return `<div class="score">
-          <div class="score-top"><span>${escapeHtml(name)}</span><span>${percentage}%</span></div>
-          <div class="meter"><span style="width:${percentage}%"></span></div>
-        </div>`;
-      }).join('');
+      const objSat = data.analytics?.objective_satisfaction;
+      const scores = objSat?.per_agent
+        ? Object.values(objSat.per_agent).map(agent => {
+            const pct = Math.max(0, Math.min(100, Math.round(Number(agent.objective_score))));
+            const tablePct = Math.round(Number(agent.table_utility) * 100);
+            const concededPct = Math.round(Number(agent.concession_delta) * 100);
+            const batnaTag = agent.within_walk_away ? '✓ within walk-away' : '✗ crosses walk-away';
+            return `<div class="score">
+              <div class="score-top"><span>${escapeHtml(agent.role)} <small style="color:var(--muted);font-weight:500">(${escapeHtml(agent.personality.replace('_', '-'))})</small></span><span>${pct}%</span></div>
+              <div class="meter"><span style="width:${pct}%"></span></div>
+              <div style="margin-top:6px;color:var(--muted);font-size:10px">${escapeHtml(batnaTag)} · conceded ${concededPct} pts · table ${tablePct}%</div>
+            </div>`;
+          }).join('')
+        : Object.entries(data.satisfaction).map(([name, value]) => {
+            const percentage = Math.max(0, Math.min(100, Math.round(Number(value) * 100)));
+            return `<div class="score">
+              <div class="score-top"><span>${escapeHtml(name)}</span><span>${percentage}%</span></div>
+              <div class="meter"><span style="width:${percentage}%"></span></div>
+            </div>`;
+          }).join('');
       const terms = data.final_terms ? `
         <div class="summary-terms">Agreed terms ·
           ${formatTerms(data.final_terms, data.scenario)
@@ -898,6 +911,7 @@
           ZOPA possible: <strong>${data.analytics.zopa?.deal_possible ? 'Yes' : 'No'}</strong>
           &nbsp;·&nbsp; Avg overlap: <strong>${Math.round((data.analytics.zopa?.average_overlap_ratio ?? 0) * 100)}%</strong>
           ${data.analytics.pareto ? `&nbsp;·&nbsp; Pareto efficiency: <strong>${Math.round((data.analytics.pareto.efficiency_score ?? 0) * 100)}%</strong> (${data.analytics.pareto.is_pareto_optimal ? 'Optimal' : 'Suboptimal'})` : ''}
+          ${objSat ? `&nbsp;·&nbsp; Joint objective score: <strong>${objSat.joint_satisfaction}%</strong> (${escapeHtml(objSat.fairness_label)}, gap ${objSat.fairness_gap} pts)` : ''}
           ${deadlock ? `&nbsp;·&nbsp; Deadlock risk: <strong>${Math.round((deadlock.final_risk ?? 0) * 100)}%</strong> (interventions: <strong>${(deadlock.interventions ?? []).length}</strong>)` : ''}
         </div>` : '';
 

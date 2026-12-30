@@ -10,7 +10,7 @@ interface AnalyticsSummaryCardProps {
 export function AnalyticsSummaryCard({ analytics }: AnalyticsSummaryCardProps) {
   if (!analytics) return null;
 
-  const { zopa, pareto } = analytics;
+  const { zopa, pareto, objective_satisfaction: objSat } = analytics;
   const issueEntries = Object.values(zopa.issues);
 
   return (
@@ -61,6 +61,25 @@ export function AnalyticsSummaryCard({ analytics }: AnalyticsSummaryCardProps) {
               <strong>{pareto.value_left_on_table.toFixed(2)}</strong>
             </div>
           )}
+        </div>
+      )}
+
+      {objSat && (
+        <div className="backend-satisfaction-list" style={{ marginTop: "0.75rem" }}>
+          <div className="metricline">
+            <span>Joint objective satisfaction</span>
+            <strong>
+              {objSat.joint_satisfaction.toFixed(1)}% ({objSat.fairness_label})
+            </strong>
+          </div>
+          {Object.values(objSat.per_agent).map((agent) => (
+            <div className="metricline" key={agent.agent_id}>
+              <span>
+                {agent.role} ({agent.within_walk_away ? "above walk-away" : "below walk-away"})
+              </span>
+              <strong>{agent.objective_score.toFixed(1)}%</strong>
+            </div>
+          ))}
         </div>
       )}
     </Card>

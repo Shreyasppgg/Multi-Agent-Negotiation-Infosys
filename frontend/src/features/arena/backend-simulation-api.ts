@@ -67,9 +67,32 @@ export interface ParetoReport {
   party_utilities: Record<string, number>;
 }
 
+export interface AgentObjectiveSatisfaction {
+  agent_id: string;
+  role: string;
+  personality: string;
+  table_utility: number;
+  objective_score: number;
+  within_walk_away: boolean;
+  opening_utility: number;
+  concession_delta: number;
+  offers_made: number;
+}
+
+export interface ObjectiveSatisfactionReport {
+  deal_reached: boolean;
+  joint_satisfaction: number;
+  fairness_gap: number;
+  fairness_label: string;
+  all_within_walk_away: boolean;
+  nash_welfare: number;
+  per_agent: Record<string, AgentObjectiveSatisfaction>;
+}
+
 export interface BackendAnalytics {
   zopa: ZopaReport;
   pareto: ParetoReport | null;
+  objective_satisfaction?: ObjectiveSatisfactionReport;
 }
 interface BackendResultBase<Scenario extends BackendScenario, Terms> {
   scenario: Scenario;
